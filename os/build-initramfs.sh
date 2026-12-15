@@ -11,7 +11,10 @@ set -euo pipefail
 source "$(cd "$(dirname "$0")/.." && pwd)/scripts/lib.sh"
 
 IMAGE="${IMAGE:-$BUILD_DIR/kernel/Image}"
-BASE_IMG="${BASE_IMG:-$BUILD_DIR/stock/boot.img}"
+# Base = image yang AVB-nya sudah dinetralkan Magisk. Kalau memakai boot.img
+# stok, symptom-nya bisa "your device is corrupt" saat boot Citrus. Ramdisk
+# base tetap dibuang; kita ganti dengan initramfs sendiri.
+BASE_IMG="${BASE_IMG:-$BUILD_DIR/stock/magisk_patched-bootstrap.img}"
 OUT_IMG="$BUILD_DIR/os/boot-citrusos.img"
 IR="$BUILD_DIR/os/initramfs"
 WORK=/data/local/tmp/citrusos
