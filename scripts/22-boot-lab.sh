@@ -56,12 +56,16 @@ wait_fastboot() {
   return 1
 }
 
+# Jangan pakai `adb wait-for-device`: pada HP yang bootloop perintah itu bisa
+# menggantung selamanya (adb sempat muncul lalu hilang) dan skrip tidak pernah
+# sampai ke tahap pemulihan. Polling dengan batas waktu lebih jujur.
 android_alive() {
-  adb wait-for-device 2>/dev/null || return 1
-  local i
-  for i in $(seq 1 $((TIMEOUT / 3))); do
-    [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && return 0
-    sleep 3
+  local i left=$TIMEOUT
+  while [ "$left" -gt 0 ]; do
+    if adb devices | awk 'NR>1 && $2=="device"' | grep -q .; then
+      [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && return 0
+    fi
+    sleep 3; left=$((left - 3))
   done
   return 1
 }
@@ -122,7 +126,13 @@ for name in $LAB; do
     step "Pemulihan otomatis"
     if to_fastboot; then
       flash_boot "$RECOVERY"
-      android_alive && c_green "Android pulih" || c_red "Android belum pulih; ulangi manual"
+      if android_alive; then
+        c_green "Android pulih"
+        step "Panen log kernel yang gagal (pstore)"
+        bash "$(dirname "$0")/23-read-pstore.sh" --save || c_dim "pstore tidak terbaca"
+      else
+        c_red "Android belum pulih; ulangi manual"
+      fi
     fi
     break
   fi

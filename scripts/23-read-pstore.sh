@@ -55,43 +55,50 @@ fi
 step "Dropbox: SYSTEM_LAST_KMSG"
 dev_su 'ls -t /data/system/dropbox 2>/dev/null | grep -i -E "kmsg|last" | head -5' | tr -d '\r' | sed 's/^/  /'
 
-# Ringkas isi pstore: pesan kernel berupa teks setelah header biner pstore.
+# Ringkas isi pstore. Catatan: teks di dalam ramoops sering punya byte rusak
+# (region ini ditulis tanpa ECC penuh), jadi jangan buang byte non-cetak —
+# tampilkan sebagai titik supaya baris tetap sejajar.
 if [ "$found" -eq 1 ]; then
-  step "Pesan kernel dari boot yang gagal"
+  step "Rekaman di pstore"
   python3 - "$BUILD_DIR/pstore-pull" "$OUT" <<'PY'
-import sys, os, re, gzip, zlib
+import sys, os, re
 src, outpath = sys.argv[1], sys.argv[2]
-chunks = []
-for name in sorted(os.listdir(src)):
-    p = os.path.join(src, name)
-    d = open(p, "rb").read()
-    # PSTORE compress (deflate) kadang aktif; coba dekompresi.
-    for attempt in (d, d[16:], d[32:]):
-        try:
-            t = zlib.decompressobj(-15).decompress(attempt)
-            if t.count(b"\n") > 3:
-                d = t
-                break
-        except Exception:
-            pass
-    txt = re.sub(rb"[^\x09\x0a\x0d\x20-\x7e]+", b"\n", d).decode("utf-8", "replace")
-    lines = [l for l in txt.splitlines() if len(l) > 8]
-    chunks.append((name, lines))
-total = 0
+
+def vis(b):
+    out = []
+    for x in b:
+        out.append("\n" if x == 10 else (chr(x) if 32 <= x < 127 else "\u00b7"))
+    return "".join(out)
+
+def ver(d):
+    t = vis(d)
+    m = re.search(r"4[.,]19[^\n]{0,120}", t)
+    return (m.group(0) if m else "(versi tidak terbaca)")[:150]
+
+recs = sorted(os.listdir(src))
 with open(outpath, "w") as fh:
-    for name, lines in chunks:
-        print(f"  --- {name}: {len(lines)} baris teks ---")
-        fh.write(f"=== {name} ===\n" + "\n".join(lines) + "\n")
-        total += len(lines)
-        # tampilkan baris yang biasanya menunjukkan titik mati
-        keys = ("panic", "Call trace", "Unable to", "Internal error", "Oops", "BUG:",
-                "not syncing", "Kernel Offset", "CPU:", "PC is at", "LR is at",
-                "end Kernel", "watchdog", "WDOG", "reset")
-        hits = [l for l in lines if any(k in l for k in keys)]
-        for l in hits[-25:]:
-            print("    " + l.strip()[:160])
-if total == 0:
-    print("  (tidak ada teks — artinya kernel tidak sempat menulis panic)")
+    for name in recs:
+        d = open(os.path.join(src, name), "rb").read()
+        t = vis(d)
+        fh.write(f"=== {name} ===\n{t}\n")
+        print(f"  --- {name} ({len(d):,} byte) ---")
+        print(f"      {ver(d)}")
+        lines = [l for l in t.splitlines() if len(l.strip()) > 8]
+        for l in lines[-18:]:
+            print("      " + l.strip()[:150])
+
+# Cari rekaman kernel kita: nomor versi compiler lebih tahan rusak daripada kata.
+print()
+for name in recs:
+    t = vis(open(os.path.join(src, name), "rb").read())
+    if "9.4." in t:
+        print(f"  >>> {name} dibuat oleh build KITA (gcc 9.4)")
+    elif "12.0." in t:
+        print(f"  >>> {name} kernel chisa (clang 12.0)")
+    elif "10.0." in t:
+        print(f"  >>> {name} kernel STOK (clang 10.0)")
+    else:
+        print(f"  >>> {name} tidak dikenal")
 PY
   if [ "$SAVE" -eq 1 ]; then
     c_green "Disimpan: $OUT"
