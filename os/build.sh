@@ -37,9 +37,18 @@ if [ "${1:-}" = "--fresh" ]; then
 fi
 if docker inspect "$IMG" >/dev/null 2>&1; then
   docker start "$IMG" >/dev/null 2>&1 || true
+  # chroot butuh /proc sendiri -> container harus privileged. Container lama
+  # (dibuat sebelum aturan ini) di-upgrade tanpa kehilangan isi /rootfs.
+  if ! docker exec "$IMG" sh -c 'mkdir -p /tmp/.mnttest && mount -t proc proc /tmp/.mnttest 2>/dev/null && umount /tmp/.mnttest' >/dev/null 2>&1; then
+    echo "  container lama tanpa hak mount -> dibuat ulang privileged (rootfs dipertahankan)"
+    docker commit "$IMG" citrus-os-builder-tmp >/dev/null
+    docker rm -f "$IMG" >/dev/null
+    docker run -d --name "$IMG" --privileged --platform linux/arm64 citrus-os-builder-tmp sleep infinity >/dev/null
+    docker rmi citrus-os-builder-tmp >/dev/null 2>&1 || true
+  fi
   echo "  container $IMG dipakai ulang (pakai --fresh untuk mulai dari nol)"
 else
-  docker run -d --name "$IMG" --platform linux/arm64 debian:bookworm sleep infinity >/dev/null
+  docker run -d --name "$IMG" --privileged --platform linux/arm64 debian:bookworm sleep infinity >/dev/null
 fi
 
 docker exec "$IMG" bash -c "apt-get update -qq && apt-get install -y -qq debootstrap >/dev/null"
