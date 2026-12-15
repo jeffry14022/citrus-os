@@ -1,0 +1,8 @@
+#!/bin/sh
+# Shimb "docker" -> podman.
+#
+# Dockerd tidak bisa jalan di kernel 4.19 ini (butuh fitur pidfd/namespace yang
+# baru ada di 5.x), jadi perintah `docker ...` diteruskan ke Podman begitu saja.
+# Perbedaan yang perlu diingat: `docker compose` tidak tersedia (pakai
+# `podman-compose` atau podman generate systemd).
+exec podman "$@"

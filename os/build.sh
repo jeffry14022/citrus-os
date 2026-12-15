@@ -71,7 +71,7 @@ step "Salin overlay"
 # /sbin/init tetap valid karena symlink).
 tar -C "$ROOT/overlay" -cf - . | docker exec -i "$IMG" tar -C /rootfs -xf -
 # Git tidak menyimpan bit executable secara andal antar-platform: normalisasi.
-docker exec "$IMG" bash -c 'chmod 755 /rootfs/usr/sbin/init; chmod 755 /rootfs/etc/s6/services/*/run; chmod 755 /rootfs/etc/s6/services/*/finish 2>/dev/null; true'
+docker exec "$IMG" bash -c 'chmod 755 /rootfs/usr/sbin/init /rootfs/usr/local/bin/docker; chmod 755 /rootfs/etc/s6/services/*/run; chmod 755 /rootfs/etc/s6/services/*/finish 2>/dev/null; true'
 # Kunci SSH (authorized_keys root)
 docker exec "$IMG" mkdir -p /rootfs/root/.ssh
 docker cp "$SSH_PUBKEY" "$IMG:/rootfs/root/.ssh/authorized_keys"
