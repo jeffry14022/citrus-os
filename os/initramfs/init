@@ -92,13 +92,15 @@ log "rootfs ditemukan: $ROOT"
 # --- 5. switch_root ----------------------------------------------------------
 # busybox switch_root hanya meng-overmount "/". Setiap mount yang harus hidup
 # di sistem baru (dev, proc, sys, run) dipasang DI DALAM /newroot lebih dulu.
-mount --bind "$ROOT" /newroot
+mount -o bind "$ROOT" /newroot
 
 mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run \
          /newroot/dev/pts /newroot/dev/shm /newroot/persist /newroot/modem
 
 # /dev kita (tmpfs berisi node buatan sendiri) dibawa apa adanya.
-mount --bind /dev /newroot/dev
+# Pakai "-o bind" (bukan "--bind"): busybox mount versi lama hanya mengenal
+# bentuk -o, dan initramfs ini memakai busybox.
+mount -o bind /dev /newroot/dev
 mkdir -p /newroot/dev/pts /newroot/dev/shm
 mount -t devpts devpts /newroot/dev/pts
 mount -t tmpfs -o size=256m tmpfs /newroot/dev/shm
@@ -107,8 +109,8 @@ mount -t proc  proc  /newroot/proc
 mount -t sysfs sysfs /newroot/sys
 mount -t tmpfs tmpfs /newroot/run
 
-[ -n "$PERSIST" ] && { mount --bind /persist /newroot/persist || log "persist tidak terbawa"; }
-[ -n "$MODEM" ] && { mount --bind /modem /newroot/modem 2>/dev/null || true; }
+[ -n "$PERSIST" ] && { mount -o bind /persist /newroot/persist || log "persist tidak terbawa"; }
+[ -n "$MODEM" ] && { mount -o bind /modem /newroot/modem 2>/dev/null || true; }
 
 # Selinux: permissive (tanpa policyd Android tidak ada yang memaksa).
 if [ -d /sys/fs/selinux ]; then

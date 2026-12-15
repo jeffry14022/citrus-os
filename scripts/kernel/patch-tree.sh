@@ -49,6 +49,13 @@ done
 for h in $(grep -rl '^#define TRACE_INCLUDE_PATH \.$' techpack --include='*trace*.h'); do
   d=$(dirname "$h")
   rel=${d#./}
+  # Kalau TRACE_INCLUDE_FILE sudah berisi path lengkap (mis. cam_trace.h:
+  # "../../techpack/.../cam_trace"), TRACE_INCLUDE_PATH "." memang benar dan
+  # tidak boleh diubah - kalau diubah, path jadi dobel.
+  tif=$(sed -n 's/^#define TRACE_INCLUDE_FILE //p' "$h" | head -1)
+  case "$tif" in
+    */*) say "trace: $h dilewati (TRACE_INCLUDE_FILE sudah berpath)"; continue ;;
+  esac
   sed -i.bak "s|^#define TRACE_INCLUDE_PATH \\.\$|#define TRACE_INCLUDE_PATH ../../$rel|" "$h"
   say "trace: $h -> TRACE_INCLUDE_PATH ../../$rel"
 done
