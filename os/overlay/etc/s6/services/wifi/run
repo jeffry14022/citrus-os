@@ -1,8 +1,10 @@
 #!/bin/sh
-# Wi-Fi: wpa_supplicant + DHCP, diulang kalau koneksi putus.
+# Wi-Fi: wpa_supplicant + jaringan (DHCP atau statis), diulang kalau putus.
 # Kredensial dibaca dari /etc/citrus/wifi.conf (mode 600):
 #   ssid=namawifi
 #   psk=rahasia
+#   ip=192.168.18.50/24    (opsional; kalau ada, pakai statis)
+#   gw=192.168.18.1
 exec 2>&1
 
 CONF=/etc/citrus/wifi.conf
@@ -16,6 +18,8 @@ fi
 
 SSID=$(sed -n 's/^ssid=//p' "$CONF" | head -1)
 PSK=$(sed -n 's/^psk=//p' "$CONF" | head -1)
+IPADDR=$(sed -n 's/^ip=//p' "$CONF" | head -1)
+GW=$(sed -n 's/^gw=//p' "$CONF" | head -1)
 [ -n "$SSID" ] || { echo "wifi: ssid kosong"; sleep 60; exit 0; }
 
 mkdir -p "$RUN"
@@ -38,21 +42,45 @@ umask 077
   echo "}"
 } > "$WPA_CONF"
 
-echo "wifi: menyambung ke \"$SSID\""
-wpa_supplicant -B -i wlan0 -c "$WPA_CONF"
-iw dev wlan0 set power_save off 2>/dev/null || true
+start_wifi() {
+  pkill -f "wpa_supplicant -B -i wlan0" 2>/dev/null || true
+  sleep 2
+  wpa_supplicant -B -i wlan0 -c "$WPA_CONF"
+  iw dev wlan0 set power_save off 2>/dev/null || true
 
-# DHCP; resolv.conf ditulis oleh dhclient.
-dhclient -4 -1 wlan0 || echo "wifi: DHCP gagal, coba lagi nanti"
+  # Tunggu asosiasi (maks ~30 detik).
+  n=0
+  while [ $n -lt 30 ]; do
+    iw dev wlan0 link 2>/dev/null | grep -q "Connected to" && break
+    sleep 1
+    n=$((n + 1))
+  done
+  if ! iw dev wlan0 link 2>/dev/null | grep -q "Connected to"; then
+    echo "wifi: belum terasosiasi"
+    return 1
+  fi
+
+  if [ -n "$IPADDR" ]; then
+    echo "wifi: IP statis $IPADDR"
+    ip addr flush dev wlan0 2>/dev/null || true
+    ip addr add "$IPADDR" dev wlan0
+    ip link set wlan0 up
+    [ -n "$GW" ] && ip route replace default via "$GW" dev wlan0
+    printf 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/resolv.conf
+  else
+    echo "wifi: DHCP"
+    dhclient -4 -1 wlan0 || { echo "wifi: DHCP gagal"; return 1; }
+  fi
+  echo "wifi: tersambung ke \"$SSID\""
+  return 0
+}
+
+start_wifi || true
 
 while :; do
   sleep 30
   if ! iw dev wlan0 link 2>/dev/null | grep -q "Connected to"; then
     echo "wifi: terputus, menyambung ulang"
-    pkill -f "wpa_supplicant -B -i wlan0" 2>/dev/null || true
-    sleep 3
-    wpa_supplicant -B -i wlan0 -c "$WPA_CONF"
-    sleep 5
-    dhclient -4 -1 wlan0 || true
+    start_wifi || true
   fi
 done

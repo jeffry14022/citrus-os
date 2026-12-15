@@ -79,15 +79,35 @@ umount /rootfs/proc
 "
 
 step "Konfigurasi Wi-Fi"
-if [ -n "$WIFI_SSID" ] && [ -n "$WIFI_PASS" ]; then
-  docker exec "$IMG" bash -c "cat > /rootfs/etc/citrus/wifi.conf <<EOF
-ssid=$WIFI_SSID
-psk=$WIFI_PASS
-EOF
-chmod 600 /rootfs/etc/citrus/wifi.conf"
-  echo "Wi-Fi terpasang: $WIFI_SSID"
+# Kredensial bisa dari env atau ~/.citrus-wifi (supaya tidak masuk riwayat shell):
+#   ssid=namawifi
+#   psk=rahasia
+#   ip=192.168.18.50/24     (opsional, statis)
+#   gw=192.168.18.1         (opsional)
+SRC_CONF="$HOME/.citrus-wifi"
+if [ -f "$SRC_CONF" ]; then
+  [ -n "$WIFI_SSID" ] || WIFI_SSID="$(sed -n 's/^ssid=//p' "$SRC_CONF" | head -1)"
+  [ -n "$WIFI_PASS" ] || WIFI_PASS="$(sed -n 's/^psk=//p' "$SRC_CONF" | head -1)"
+  IP_LINE="$(sed -n 's/^ip=//p' "$SRC_CONF" | head -1)"
+  GW_LINE="$(sed -n 's/^gw=//p' "$SRC_CONF" | head -1)"
 else
-  echo "WIFI_SSID/WIFI_PASS tidak diberikan; contoh ada di /etc/citrus/wifi.conf.example"
+  IP_LINE=""
+  GW_LINE=""
+fi
+
+if [ -n "$WIFI_SSID" ]; then
+  {
+    printf 'ssid=%s\npsk=%s\n' "$WIFI_SSID" "$WIFI_PASS"
+    [ -n "$IP_LINE" ] && printf 'ip=%s\n' "$IP_LINE"
+    [ -n "$GW_LINE" ] && printf 'gw=%s\n' "$GW_LINE"
+  } > "$BUILD/wifi.conf"
+  docker cp "$BUILD/wifi.conf" "$IMG:/rootfs/etc/citrus/wifi.conf"
+  docker exec "$IMG" chmod 600 /rootfs/etc/citrus/wifi.conf
+  rm -f "$BUILD/wifi.conf"
+  echo "Wi-Fi terpasang: $WIFI_SSID${IP_LINE:+ (statis $IP_LINE)}"
+else
+  echo "PERINGATAN: Wi-Fi belum diisi. Buat ~/.citrus-wifi atau set WIFI_SSID/WIFI_PASS."
+  echo "Tanpa Wi-Fi, Citrus OS tidak bisa diakses lewat jaringan."
 fi
 
 step "Pack rootfs"
