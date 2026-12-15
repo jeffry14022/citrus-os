@@ -34,7 +34,11 @@ mkdir -p "$OUT" "$BUILD_DIR/kernel"
 # idempoten dan bisa diaudit. Lihat docs/08.
 sh "$(cd "$(dirname "$0")" && pwd)/kernel/patch-tree.sh" "$KSRC"
 
-step "Kompilasi kernel (clang-10)"
+step "Kompilasi kernel (clang-10 + GNU binutils)"
+# Linker WAJIB GNU ld, bukan ld.lld. Build resmi Xiaomi memakai
+# "clang 10.0.7 for Android NDK, GNU ld (binutils-2.27)"; kernel 4.19 yang
+# ditautkan dengan LLD 10 menghasilkan Image yang berhenti di logo POCO
+# (tanpa panic yang terbaca). Jangan diganti ke LLD tanpa uji boot ulang.
 docker run --rm -v "$KSRC":/kernel -v "$OUT":/out -w /kernel "$IMAGE" bash -c "
 set -e
 export PATH=/usr/lib/llvm-10/bin:\$PATH
@@ -48,8 +52,9 @@ scripts/config --file /out/.config \
   -d LOCALVERSION_AUTO -d LTO_CLANG \
   --set-str LOCALVERSION '-perf-g1a6087bc0325-dirty'
 make_args='O=/out ARCH=arm64 CC=clang-10 CLANG_TRIPLE=aarch64-linux-gnu-
-  CROSS_COMPILE=aarch64-linux-gnu- LD=ld.lld-10 AR=llvm-ar-10 NM=llvm-nm-10
-  OBJCOPY=llvm-objcopy-10 OBJDUMP=llvm-objdump-10 STRIP=llvm-strip-10'
+  CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar
+  NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy
+  OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip'
 make \$make_args olddefconfig >/dev/null
 grep -E '^CONFIG_(BINFMT_MISC|USER_NS|PID_NS|IPC_NS|SYSVIPC|CGROUP_PIDS|MEMCG|MODULE_SIG|LOCALVERSION)=' /out/.config
 make \$make_args -j$JOBS Image

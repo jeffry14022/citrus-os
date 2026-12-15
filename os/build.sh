@@ -150,9 +150,22 @@ else
   echo "Tanpa Wi-Fi, Citrus OS tidak bisa diakses lewat jaringan."
 fi
 
+step "Lepas mount chroot"
+# Wajib: /proc dan /sys yang masih ter-mount akan ikut ter-tar (bukan isi rootfs,
+# dan ukurannya besar). Umount rekursif, lalu pastikan sudah bersih.
+docker exec "$IMG" bash -c '
+for d in /rootfs/dev/pts /rootfs/dev /rootfs/sys /rootfs/proc; do
+  mountpoint -q "$d" && umount -l "$d" 2>/dev/null || true
+done
+grep -E " /rootfs/(proc|sys|dev)" /proc/mounts && { echo "  mount masih ada, umount gagal"; exit 1; } || echo "  bersih"
+'
+
 step "Pack rootfs"
-docker exec "$IMG" tar -C /rootfs -czf /tmp/rootfs.tar.gz .
+docker exec "$IMG" bash -c 'rm -f /tmp/rootfs.tar.gz'
+docker exec "$IMG" tar -C /rootfs --exclude=./proc/* --exclude=./sys/* --exclude=./dev/* \
+  -czf /tmp/rootfs.tar.gz .
 docker cp "$IMG:/tmp/rootfs.tar.gz" "$OUT"
+docker exec "$IMG" rm -f /tmp/rootfs.tar.gz
 docker rm -f "$IMG" >/dev/null
 
 printf '\n  rootfs : %s (%s)\n' "$OUT" "$(du -h "$OUT" | cut -f1)"

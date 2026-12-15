@@ -40,6 +40,12 @@ bash scripts/15-build-kernel.sh        # Docker + clang-10, hasil: build/kernel/
 Build memakai image `citrus-kernel-builder` (Ubuntu 20.04 + clang-10 + cross
 gcc). GCC 9 gagal di tahap vDSO (`ld: bad -plugin-opt option`), clang tidak.
 
+**Linker: GNU ld, bukan LLD.** Build resmi Xiaomi adalah
+`clang version 10.0.7 for Android NDK, GNU ld (binutils-2.27) ... 2023`.
+Image yang ditautkan dengan `ld.lld-10` berhenti di logo POCO tanpa panic yang
+bisa dibaca (pstore hanya berisi log boot sebelumnya). Aturan ini juga berlaku
+untuk `OBJCOPY`/`NM`/`AR`/`STRIP`: pakai `aarch64-linux-gnu-*`.
+
 ### Cacat yang harus ditambal di tree vendor
 
 Tree `javashin/android_kernel_xiaomi_bengal` tidak bisa dikompilasi apa adanya.
@@ -59,6 +65,7 @@ Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
 | `cam_irq_controller.occflags-y` | Makefile vendor tidak diakhiri newline, tempelan menempel | patcher menambah newline sebelum menempel |
 | `No rule to make target 'net/netfilter/xt_DSCP.o'` | Makefile menyebut `xt_DSCP.o`, file aslinya `xt_dscp.c` | `CONFIG_NETFILTER_XT_TARGET_DSCP` dimatikan |
 | `No rule to make target 'net/netfilter/xt_TCPMSS.o'` | hal yang sama: file-nya `xt_tcpmss.c` | `CONFIG_NETFILTER_XT_TARGET_TCPMSS` dimatikan |
+| HP berhenti di logo POCO, adb/fastboot tidak muncul | Image ditautkan `ld.lld-10` (Xiaomi memakai GNU ld) | build ulang dengan `LD=aarch64-linux-gnu-ld` |
 
 ## Flash
 
