@@ -101,6 +101,42 @@ Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
 | HP berhenti di logo POCO, adb/fastboot tidak muncul | Image ditautkan `ld.lld-10` (Xiaomi memakai GNU ld) | build ulang dengan `LD=aarch64-linux-gnu-ld` |
 | HP tetap berhenti di logo setelah GNU ld dipakai | `CONFIG_EFI` dimatikan demi `llvm-strip -o` | build GCC 9.4 + EFI menyala (`scripts/kernel/build-parity.sh`) |
 
+### Pembanding: semua image yang terbukti boot memakai kernel yang sama
+
+Ini tabel bukti yang memisahkan variabel. Semua image di `build/stock/`
+dibongkar dengan `repack-boot.py`, lalu dibandingkan bagiannya:
+
+| image | kernel (mentah) | ramdisk | dtb | vbmeta |
+|---|---|---|---|---|
+| `boot.img` (dari ROM) | `57e492d6…` | `93dafa7a…` | `e4e62a8b…` | `b4c293aa…` |
+| `magisk_patched-31.1.img` (setup Ubuntu lama, terbukti boot) | `57e492d6…` | `419d3335…` | `6d51319d…` | `b4c293aa…` |
+| `magisk_patched-bootstrap.img` (dipakai memulihkan, terbukti boot) | `57e492d6…` | `0a4a9eb1…` | `6d51319d…` | `b4c293aa…` |
+| `boot-stockkernel-host.img` (**control**: kernel stok lewat alat kita) | `57e492d6…` | `0a4a9eb1…` | `6d51319d…` | `b4c293aa…` |
+| `boot-chisa.img` (kernel kustom pihak ketiga) | `7083283e…` | `0a4a9eb1…` | `6d51319d…` | `b4c293aa…` |
+| `magisk_kernel-custom.img` (build kita, GCC+EFI) | `395937c0…` | `0a4a9eb1…` | `6d51319d…` | `b4c293aa…` |
+
+Bacaan tabel ini:
+
+1. Ada tiga image berbeda yang **terbukti boot** di HP ini (dari ROM, dua patch
+   Magisk), dan ketiganya memakai kernel mentah yang **persis sama**
+   (`57e492d6…`). "boot.img Ubuntu lama" bukan kernel kustom — itu kernel stok
+   yang sama, hanya ramdisk-nya berisi Magisk.
+2. Jadi perbedaan antara yang hidup dan yang mati **bukan** ramdisk, dtb,
+   vbmeta, atau cmdline. Semua itu identik di seluruh tabel. Satu-satunya yang
+   berubah adalah **isi kernel**.
+3. Baris `control` adalah uji paling tajam yang bisa dibuat: kernel stok yang
+   sama, dikemas oleh alat kita, dengan ramdisk/dtb/vbmeta **identik** dengan
+   `magisk_patched-bootstrap.img`. Bedanya hanya **kontainer gzip** kernel
+   (`bb680480…` milik Magisk vs `f385441d…` milik Python zlib, isi setelah
+   didekompresi sama). Kalau baris ini hidup, alat pengemas terbukti benar dan
+   tersangka tinggal kernel hasil build. Kalau mati, yang salah adalah cara kita
+   mengemas — bukan kernelnya.
+4. Baris `chisa` adalah kernel kustom pihak ketiga (Chisa Kernel 4.19.95, rilis
+   untuk citrus) yang diambil dari rilis GitHub-nya. Header-nya sama bentuknya
+   dengan stok (`code0=0x91005a4d`, `text_offset=0x80000`, `ARMd`). Kalau baris
+   ini hidup, berarti HP ini memang menerima kernel kustom dan masalahnya
+   menyempit ke build kita sendiri.
+
 ### Tidak ada console di kernel ini
 
 `cmdline` di `boot.img` memang meminta
