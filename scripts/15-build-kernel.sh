@@ -34,8 +34,9 @@ docker run --rm -v "$KSRC":/kernel -v "$OUT":/out -w /kernel "$IMAGE" bash -c "
 set -e
 export PATH=/usr/lib/llvm-10/bin:\$PATH
 scripts/config --file /out/.config \
-  -e BINFMT_MISC -e USER_NS -e PID_NS -e IPC_NS -e SYSVIPC \
+  -e BINFMT_MISC -e USER_NS -e PID_NS -e IPC_NS -e SYSVIPC -e STUNE_ASSIST \
   -e CGROUP_PIDS -e CGROUP_DEVICE -e CGROUP_FREEZER -e MEMCG \
+  -d EXFAT_FS --set-val LITTLE_CPU_MASK 0 --set-val BIG_CPU_MASK 0 \
   -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL \
   -d LOCALVERSION_AUTO -d LTO_CLANG \
   --set-str LOCALVERSION '-perf-g1a6087bc0325-dirty'

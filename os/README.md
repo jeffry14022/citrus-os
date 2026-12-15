@@ -27,16 +27,31 @@ bootloader (tidak disentuh)
 
 ## Syarat penting
 
-1. **`/data` harus tidak terenkripsi.** Android memakai FBE; membukanya butuh
-   `vold` + TEE (`keymaster`), yang tidak ada di OS kita. Jadi tahap ini butuh
-   `fastboot -w` (format userdata). Setelah itu Android tidak dipakai lagi —
-   dan MIUI tetap bisa dipulihkan dengan flash ROM (data hilang).
+1. **`/data` dihapus dan tidak terenkripsi.** Android memakai FBE; membukanya butuh
+   `vold` + TEE (`keymaster`), yang tidak ada di OS kita. Keputusan proyek:
+   **internal, bukan SD card** — SD lambat dan mudah korup untuk container.
+   Jadi tahap ini butuh `fastboot -w`. Setelah itu Android tidak dipakai lagi;
+   MIUI tetap bisa dipulihkan dengan flash ROM resmi (data hilang).
 2. **Partisi dicari lewat `uevent`, bukan `/dev/block/by-name`.** Symlink `by-name`
    dibuat oleh `ueventd` Android; tanpa Android symlink itu tidak ada.
 3. **SELinux**: tanpa policy, kernel berjalan tanpa penegakan. Tetap tambahkan
    `androidboot.selinux=permissive` di cmdline supaya deterministik.
 4. **Fallback**: kalau rootfs tidak ketemu, init masuk shell darurat di initramfs
    (atau reboot otomatis). Pemulihan tetap lewat `fastboot flash boot` image Magisk.
+
+## Persiapan wipe (urutan wajib)
+
+```bash
+make backup                                   # rootfs Ubuntu + config ke Mac
+bash scripts/50-backup.sh                     # (opsional) salinan kedua
+ls -lh build/backup/                          # pastikan tar.gz ada
+fastboot -w                                   # hapus /data  <-- titik tidak bisa kembali
+# JANGAN boot ke Android dulu: Android akan mengenkripsi ulang /data.
+# Langsung flash boot Citrus OS, lalu nyalakan.
+```
+
+Kalau langkah terakhir gagal, `fastboot flash boot build/stock/magisk_patched-bootstrap.img`
+mengembalikan Android (data kosong), atau flash ROM penuh untuk MIUI bersih.
 
 ## Jalan pemulihan (wajib ada sebelum flash)
 

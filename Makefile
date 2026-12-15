@@ -68,6 +68,9 @@ os: ## Build rootfs Citrus OS (Debian minimal) -> build/dist/citrus-os-rootfs.ta
 os-deploy: ## Kirim rootfs Citrus OS ke HP
 	@bash os/deploy.sh
 
+os-image: ## Bikin boot.img Citrus OS (kernel + initramfs sendiri)
+	@bash os/build-initramfs.sh $(ARGS)
+
 backup: ## Backup rootfs ke /sdcard lalu tarik ke Mac
 	@bash scripts/50-backup.sh
 
@@ -77,4 +80,4 @@ logs: ## Lihat log server di HP
 clean: ## Hapus artefak build lokal (rootfs di HP tidak disentuh)
 	rm -rf build/rootfs build/dist
 
-.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy backup logs clean
+.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image backup logs clean
