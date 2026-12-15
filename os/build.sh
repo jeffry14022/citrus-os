@@ -32,22 +32,37 @@ if [ ! -f "$SSH_PUBKEY" ]; then
 fi
 
 step "Build di Docker (dibutuhkan Docker Desktop / engine arm64)"
-docker rm -f "$IMG" >/dev/null 2>&1 || true
-docker run -d --name "$IMG" --platform linux/arm64 debian:bookworm sleep infinity >/dev/null
+if [ "${1:-}" = "--fresh" ]; then
+  docker rm -f "$IMG" >/dev/null 2>&1 || true
+fi
+if docker inspect "$IMG" >/dev/null 2>&1; then
+  docker start "$IMG" >/dev/null 2>&1 || true
+  echo "  container $IMG dipakai ulang (pakai --fresh untuk mulai dari nol)"
+else
+  docker run -d --name "$IMG" --platform linux/arm64 debian:bookworm sleep infinity >/dev/null
+fi
 
 docker exec "$IMG" bash -c "apt-get update -qq && apt-get install -y -qq debootstrap >/dev/null"
 
+if docker exec "$IMG" test -f /rootfs/etc/debian_version 2>/dev/null; then
+  echo "  rootfs sudah ada, debootstrap dilewati"
+else
 step "debootstrap Debian bookworm arm64 (minbase)"
 docker exec "$IMG" bash -c "
 set -e
 debootstrap --arch=arm64 --variant=minbase --include=ca-certificates bookworm /rootfs http://deb.debian.org/debian >/tmp/debootstrap.log 2>&1
 echo 'debootstrap selesai'
 "
+fi
 
 step "Salin overlay"
-docker cp "$ROOT/overlay/." "$IMG:/rootfs/"
+# Debian bookworm memakai merged-usr: /sbin, /bin, /lib adalah symlink ke
+# /usr/*. docker cp menolak menimpa symlink itu dengan direktori, jadi overlay
+# diekstrak lewat tar di dalam container (init ada di usr/sbin/init, dan
+# /sbin/init tetap valid karena symlink).
+tar -C "$ROOT/overlay" -cf - . | docker exec -i "$IMG" tar -C /rootfs -xf -
 # Git tidak menyimpan bit executable secara andal antar-platform: normalisasi.
-docker exec "$IMG" bash -c 'chmod 755 /rootfs/sbin/init; chmod 755 /rootfs/etc/s6/services/*/run; chmod 755 /rootfs/etc/s6/services/*/finish 2>/dev/null; true'
+docker exec "$IMG" bash -c 'chmod 755 /rootfs/usr/sbin/init; chmod 755 /rootfs/etc/s6/services/*/run; chmod 755 /rootfs/etc/s6/services/*/finish 2>/dev/null; true'
 # Kunci SSH (authorized_keys root)
 docker exec "$IMG" mkdir -p /rootfs/root/.ssh
 docker cp "$SSH_PUBKEY" "$IMG:/rootfs/root/.ssh/authorized_keys"
