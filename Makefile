@@ -80,6 +80,9 @@ os-rootfsimg: ## Bikin image userdata berisi /citrus/rootfs (untuk fastboot)
 os-flash: ## Flash Citrus OS ke HP (userdata + boot), reboot
 	@bash os/flash.sh $(ARGS)
 
+os-verify: ## Cek Citrus OS lewat SSH (kernel, s6, wifi, container)
+	@bash os/verify.sh $(ARGS)
+
 backup: ## Backup rootfs ke /sdcard lalu tarik ke Mac
 	@bash scripts/50-backup.sh
 
@@ -89,4 +92,4 @@ logs: ## Lihat log server di HP
 clean: ## Hapus artefak build lokal (rootfs di HP tidak disentuh)
 	rm -rf build/rootfs build/dist
 
-.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-vendor os-rootfsimg os-flash backup logs clean
+.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-vendor os-rootfsimg os-flash os-verify backup logs clean
