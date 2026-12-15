@@ -17,6 +17,15 @@ if [ -d /sys/fs/cgroup ]; then
   done
 fi
 
+# --- device node: kernel tanpa devtmpfs --------------------------------------
+# Initramfs sudah membuat node penting (null, zero, kmsg, block, ...). mdev
+# melengkapi sisanya dari sysfs, dan didaftarkan sebagai helper hotplug supaya
+# perangkat baru (USB, kamera, modem) otomatis dapat node.
+if [ -x /bin/busybox ]; then
+  echo /sbin/mdev > /proc/sys/kernel/hotplug 2>/dev/null || true
+  /bin/busybox mdev -s 2>/dev/null || true
+fi
+
 # --- identitas ---------------------------------------------------------------
 hostname citrusos 2>/dev/null || true
 [ -s /etc/machine-id ] || cat /proc/sys/kernel/random/uuid > /etc/machine-id 2>/dev/null || true

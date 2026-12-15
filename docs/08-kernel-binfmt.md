@@ -55,7 +55,8 @@ Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
 | `llvm-strip-10: unknown argument '-o'` | Makefile EFI stub minta flag strip versi baru | `CONFIG_EFI`/`EFI_STUB` dimatikan (Android tidak boot via EFI) |
 | `cam_trace.h: 'cam_req_mgr_core.h' not found` | `cam_req_mgr/Makefile` lupa `-I` ke direktorinya sendiri | `scripts/kernel/patch-tree.sh` menambahkan `-I` untuk semua Makefile kamera |
 | `cam_sensor_i2c.h: 'cam_cci_dev.h' not found` | kelas bug yang sama di `cam_cci/Makefile` | patcher generik yang sama |
-| `pll_trace.h: './pll_trace.h' file not found` | `TRACE_INCLUDE_PATH .` di-resolve relatif ke `include/trace` | patcher menambahkan `-I` ke direktori trace header |
+| `pll_trace.h: './pll_trace.h' file not found` | `TRACE_INCLUDE_PATH .` di-resolve relatif ke `include/trace` | patcher mengganti jadi `../../<dir>` |
+| `cam_irq_controller.occflags-y` | Makefile vendor tidak diakhiri newline, tempelan menempel | patcher menambah newline sebelum menempel |
 | `No rule to make target 'net/netfilter/xt_DSCP.o'` | Makefile menyebut `xt_DSCP.o`, file aslinya `xt_dscp.c` | `CONFIG_NETFILTER_XT_TARGET_DSCP` dimatikan |
 | `No rule to make target 'net/netfilter/xt_TCPMSS.o'` | hal yang sama: file-nya `xt_tcpmss.c` | `CONFIG_NETFILTER_XT_TARGET_TCPMSS` dimatikan |
 

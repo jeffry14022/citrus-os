@@ -32,35 +32,25 @@ for mk in $(find techpack/camera -name Makefile); do
   d=$(dirname "$mk")
   rel=${d#./}
   grep -q 'obj-' "$mk" || continue
-  grep -q -- "-I\$(srctree)/$rel\b" "$mk" && continue
   grep -q -- "-I\$(srctree)/$rel\$" "$mk" && continue
+  # Pastikan file diakhiri newline: tanpa ini tambahan menempel ke baris
+  # terakhir ("cam_irq_controller.occflags-y") dan make gagal aneh.
+  [ -n "$(tail -c 1 "$mk")" ] && printf '\n' >> "$mk"
   printf 'ccflags-y += -I$(srctree)/%s\n' "$rel" >> "$mk"
   patched=$((patched + 1))
 done
 [ "$patched" -gt 0 ] && say "$patched Makefile kamera diberi -I ke dir sendiri"
 
 # --- 3. trace header dengan TRACE_INCLUDE_PATH "." --------------------------
-# include/trace/define_trace.h melakukan #include "./<file>.h" yang resolusi
-# relatifnya ke include/trace, bukan ke direktori header itu. Solusi: beri -I
-# ke direktori header sehingga "./<file>.h" ketemu lewat jalur -I.
+# include/trace/define_trace.h meng-include "<path>/<file>.h" dan path relatif
+# di-resolve dari include/trace, bukan dari direktori header. "." jadi
+# "./x.h" -> include/trace/x.h (tidak ada). Ganti dengan path relatif yang
+# benar terhadap include/trace (../../<dir>).
 for h in $(grep -rl '^#define TRACE_INCLUDE_PATH \.$' techpack --include='*trace*.h'); do
   d=$(dirname "$h")
   rel=${d#./}
-  mk="$d/Makefile"
-  if [ -f "$mk" ]; then
-    grep -q -- "-I\$(srctree)/$rel\$" "$mk" && continue
-    printf 'ccflags-y += -I$(srctree)/%s\n' "$rel" >> "$mk"
-    say "trace: $h -> -I$rel"
-  else
-    # Header tanpa Makefile di dirnya (mis. sde_trace.h): tambahkan ke Makefile
-    # induk yang mengompilasi file pemakainya.
-    up=$(dirname "$d")
-    upmk="$up/Makefile"
-    [ -f "$upmk" ] || continue
-    grep -q -- "-I\$(srctree)/$rel\$" "$upmk" && continue
-    printf 'ccflags-y += -I$(srctree)/%s\n' "$rel" >> "$upmk"
-    say "trace: $h -> -I$rel (via $upmk)"
-  fi
+  sed -i.bak "s|^#define TRACE_INCLUDE_PATH \\.\$|#define TRACE_INCLUDE_PATH ../../$rel|" "$h"
+  say "trace: $h -> TRACE_INCLUDE_PATH ../../$rel"
 done
 
 say "selesai"

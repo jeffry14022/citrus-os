@@ -1,34 +1,57 @@
 #!/bin/busybox sh
 # Citrus OS — initramfs init.
 #
-# Tugas: siapkan /dev, cari partisi, mount vendor/firmware/persist, mount userdata,
+# Tugas: siapkan /dev (kernel ini TIDAK punya devtmpfs, jadi node dibuat
+# sendiri), cari partisi lewat sysfs, mount persist/modem, mount userdata,
 # lalu switch_root ke rootfs Citrus OS dan serahkan ke s6.
 # Tanpa Android, tanpa Magisk, tanpa systemd.
 
 export PATH=/bin:/sbin
 BB=/bin/busybox
-log() { echo "citrus: $*" > /dev/kmsg; }
-die() { log "GAGAL: $*"; log "masuk shell darurat (tidak ada konsol: gunakan fastboot)"; exec $BB sh; }
+log() { echo "citrus: $*" > /dev/kmsg 2>/dev/null; }
+die() { log "GAGAL: $*"; exec $BB sh; }
 
 # --- 1. filesystem dasar -----------------------------------------------------
-mount -t proc     proc     /proc
-mount -t sysfs    sysfs    /sys
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
-mkdir -p /dev/pts /dev/shm /run /mnt /newroot /lib/firmware
+mount -t proc  proc  /proc
+mount -t sysfs sysfs /sys
+
+# CONFIG_DEVTMPFS tidak aktif (sama seperti kernel stok: Android mengisi /dev
+# lewat ueventd). Jadi /dev = tmpfs dan node penting dibuat manual di sini.
+mount -t tmpfs tmpfs /dev
+mkdir -p /dev/pts /dev/shm /dev/block /run /mnt /newroot
+
+mknod /dev/null    c 1 3
+mknod /dev/zero    c 1 5
+mknod /dev/full    c 1 7
+mknod /dev/random  c 1 8
+mknod /dev/urandom c 1 9
+mknod /dev/kmsg    c 1 11
+mknod /dev/tty     c 5 0
+mknod /dev/console c 5 1
+mknod /dev/ptmx    c 5 2
+chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
+
 mount -t devpts devpts /dev/pts
-mount -t tmpfs  tmpfs  /run
-# /dev/shm cukup besar untuk Podman/crun
 mount -t tmpfs -o size=256m tmpfs /dev/shm
 
 # --- 2. cari partisi lewat uevent (by-name tidak ada tanpa ueventd Android) ---
+udevnode() {
+  # udevnode <sysfs-block-dir> -> cetak path node, buat kalau belum ada
+  mm=$(cat "$1/dev" 2>/dev/null) || return 1
+  node="/dev/block/$(basename "$1")"
+  [ -e "$node" ] || $BB mknod "$node" b "${mm%%:*}" "${mm##*:}"
+  echo "$node"
+}
+
 part() {
-  # part <PARTNAME> -> cetak /dev/block/<dev>
   for u in /sys/class/block/*/uevent; do
     [ -r "$u" ] || continue
     name=$(sed -n 's/^PARTNAME=//p' "$u")
     [ "$name" = "$1" ] || continue
-    dev=$(basename "$(dirname "$u")")
-    echo "/dev/block/$dev"
+    node=$(udevnode "$(dirname "$u")") || return 1
+    mkdir -p /dev/block/by-name
+    ln -sf "/dev/block/$(basename "$(dirname "$u")")" "/dev/block/by-name/$name"
+    echo "$node"
     return 0
   done
   return 1
@@ -46,22 +69,19 @@ waitpart() {
 
 USERDATA=$(waitpart userdata) || die "partisi userdata tidak ditemukan"
 PERSIST=$(part persist || true)
-
 log "userdata=$USERDATA persist=${PERSIST:-tidak ada}"
 
 # --- 3. modem/persist --------------------------------------------------------
-# "vendor" adalah partisi logical di dalam super (dm-3) -> tidak bisa di-mount
-# tanpa Android. Modul + firmware Wi-Fi sudah dibawa di dalam rootfs.
-mkdir -p /persist /vendor/firmware_mnt
+# Partisi "vendor" di Android adalah logical (dm-3 di dalam super) dan tidak
+# bisa di-mount tanpa Android. Modul + firmware Wi-Fi sudah dibawa di rootfs.
+mkdir -p /persist /modem
 [ -n "$PERSIST" ] && { mount -t ext4 -o ro "$PERSIST" /persist || log "gagal mount persist"; }
 MODEM=$(part modem || true)
-[ -n "$MODEM" ] && { mount -t vfat -o ro "$MODEM" /vendor/firmware_mnt 2>/dev/null || true; }
+[ -n "$MODEM" ] && { mount -t vfat -o ro "$MODEM" /modem 2>/dev/null || true; }
 
-# --- 5. userdata -> rootfs ---------------------------------------------------
-# Keputusan proyek: internal, bukan SD card (SD lambat & mudah korup untuk
-# container). Butuh userdata tidak terenkripsi: fastboot -w sebelum flash.
-# Modul vendor (qca_cld3_wlan) TIDAK dimuat di sini: firmware baru tersedia
-# setelah rootfs aktif, jadi pemuatan diserahkan ke service s6 "wifi".
+# --- 4. userdata -> rootfs ---------------------------------------------------
+# Internal, bukan SD card. Butuh userdata tidak terenkripsi: fastboot -w.
+# Modul Wi-Fi TIDAK dimuat di sini; firmware baru ada setelah rootfs aktif.
 mount -t f2fs -o rw "$USERDATA" /mnt 2>/dev/null || \
   mount -t ext4 -o rw "$USERDATA" /mnt || die "gagal mount userdata (pernah di-fastboot -w?)"
 
@@ -69,29 +89,32 @@ ROOT=/mnt/citrus/rootfs
 [ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
 log "rootfs ditemukan: $ROOT"
 
-# --- 6. switch_root ----------------------------------------------------------
-# Jangan pakai mount --move: busybox switch_root hanya meng-overmount "/",
-# mount anak (/dev, /proc, /sys) harus sudah ada DI DALAM /newroot supaya ikut
-# terbawa saat mount root dipindah.
+# --- 5. switch_root ----------------------------------------------------------
+# busybox switch_root hanya meng-overmount "/". Setiap mount yang harus hidup
+# di sistem baru (dev, proc, sys, run) dipasang DI DALAM /newroot lebih dulu.
 mount --bind "$ROOT" /newroot
 
 mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run \
-         /newroot/dev/pts /newroot/dev/shm \
-         /newroot/vendor/firmware_mnt /newroot/persist
+         /newroot/dev/pts /newroot/dev/shm /newroot/persist /newroot/modem
 
-mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null || mount -t tmpfs tmpfs /newroot/dev
-mount -t devpts   devpts   /newroot/dev/pts
+# /dev kita (tmpfs berisi node buatan sendiri) dibawa apa adanya.
+mount --bind /dev /newroot/dev
+mkdir -p /newroot/dev/pts /newroot/dev/shm
+mount -t devpts devpts /newroot/dev/pts
 mount -t tmpfs -o size=256m tmpfs /newroot/dev/shm
-mount -t proc     proc     /newroot/proc
-mount -t sysfs    sysfs    /newroot/sys
-mount -t tmpfs    tmpfs    /newroot/run
+
+mount -t proc  proc  /newroot/proc
+mount -t sysfs sysfs /newroot/sys
+mount -t tmpfs tmpfs /newroot/run
 
 [ -n "$PERSIST" ] && { mount --bind /persist /newroot/persist || log "persist tidak terbawa"; }
-# Firmware modem (partisi vfat) untuk keperluan nanti (sinyal).
-mount --bind /vendor/firmware_mnt /newroot/vendor/firmware_mnt 2>/dev/null || true
+[ -n "$MODEM" ] && { mount --bind /modem /newroot/modem 2>/dev/null || true; }
 
-# Selinux permissive kalau tersedia.
-echo 0 > /newroot/sys/fs/selinux/enforce 2>/dev/null || true
+# Selinux: permissive (tanpa policyd Android tidak ada yang memaksa).
+if [ -d /sys/fs/selinux ]; then
+  mount -t selinuxfs selinuxfs /newroot/sys/fs/selinux 2>/dev/null || true
+  echo 0 > /newroot/sys/fs/selinux/enforce 2>/dev/null || true
+fi
 
 log "switch_root ke Citrus OS"
 exec $BB switch_root /newroot /sbin/init

@@ -10,20 +10,33 @@ sepenuhnya milik kita.
 bootloader (tidak disentuh)
   └─ boot.img  (kernel kustom + initramfs kita)
        └─ /init  (busybox sh, lihat initramfs/init)
-            ├─ mount proc, sys, devtmpfs
+            ├─ mount proc, sys; BIKIN /dev sendiri (tmpfs + mknod)
             ├─ cari partisi lewat /sys/class/block/*/uevent (PARTNAME=...)
-            ├─ mount vendor (ro)  → /vendor
-            ├─ bind /vendor/firmware → /lib/firmware   (Wi-Fi, modem, GPU)
             ├─ mount persist (ro) → /persist           (MAC Wi-Fi, kalibrasi)
+            ├─ mount modem (ro)   → /modem             (firmware vfat)
             ├─ mount userdata     → /mnt
-            │    └─ rootfs di /mnt/citrus/rootfs       (ext4/f2fs, tanpa enkripsi)
-            ├─ modprobe modul vendor
+            │    └─ rootfs di /mnt/citrus/rootfs       (ext4, tanpa enkripsi)
             └─ switch_root → /sbin/init (s6-svscan)
-                 ├─ wifi        (wpa_supplicant + DHCP)
+                 ├─ wifi        (insmod qca_cld3_wlan + wpa_supplicant + DHCP)
                  ├─ sshd        (key-only)
                  ├─ chargeguard (72–80 %)
                  └─ tailscaled  (opsional)
 ```
+
+## `/dev` dibuat sendiri (kernel ini tanpa devtmpfs)
+
+`CONFIG_DEVTMPFS` **tidak aktif** di kernel stok citrus (dicek dari
+`/proc/config.gz` di HP). Android mengisi `/dev` lewat `ueventd`, sebuah daemon
+userspace. Kami tidak memakai `ueventd`, jadi:
+
+| Kebutuhan | Solusi |
+|---|---|
+| `/dev/null`, `zero`, `random`, `kmsg`, `console`, `tty`, `ptmx` | `mknod` di initramfs |
+| Device partisi (`/dev/block/sda11`, …) | `mknod` dari `major:minor` di `/sys/class/block/*/dev`, plus symlink `by-name` |
+| Perangkat lain / hotplug (USB, kamera) | `busybox mdev -s` + helper `/proc/sys/kernel/hotplug` |
+
+Alternatifnya menyalakan `CONFIG_DEVTMPFS=y`, tapi itu mengubah perilaku boot
+Android (yang kita pakai sebagai jalur pemulihan), jadi tidak dilakukan.
 
 ## Syarat penting
 

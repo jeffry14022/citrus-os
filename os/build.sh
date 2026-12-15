@@ -81,27 +81,40 @@ step "Konfigurasi paket di dalam rootfs"
 docker exec "$IMG" bash -c "
 set -e
 export DEBIAN_FRONTEND=noninteractive
-mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys
+mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/dev/pts
 mount -t proc proc /rootfs/proc
+mount --bind /dev /rootfs/dev
+mount --bind /dev/pts /rootfs/dev/pts
+mount --bind /sys /rootfs/sys
+# DNS harus ada SEBELUM apt: kalau tidak, semua paket 'Unable to locate'.
+printf 'nameserver 1.1.1.1\\nnameserver 9.9.9.9\\n' > /rootfs/etc/resolv.conf
 chroot /rootfs bash -c '
 set -e
 apt-get update -qq
+# Nama paket Debian: wpasupplicant (bukan wpa_supplicant), dan berkas
+# /etc/containers/* berasal dari golang-github-containers-common.
 apt-get install -y -qq --no-install-recommends \
   openssh-server s6 iproute2 iputils-ping curl wget ca-certificates nano less htop procps \
   kmod locales tzdata rsync file \
-  wpa_supplicant isc-dhcp-client iw rfkill wireless-regdb \
-  podman crun conmon uidmap slirp4netns fuse-overlayfs containers-common >/tmp/apt.log 2>&1
+  busybox-static \
+  wpasupplicant isc-dhcp-client iw rfkill wireless-regdb \
+  podman crun conmon uidmap slirp4netns fuse-overlayfs golang-github-containers-common >/tmp/apt.log 2>&1
 ln -sf /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
 echo citrusos > /etc/hostname
+# Kernel ini tanpa devtmpfs: node device diisi oleh mdev (busybox) lewat
+# helper hotplug kernel, bukan udev.
+ln -sf /bin/busybox /usr/sbin/mdev
 printf \"127.0.0.1 localhost citrusos\\n::1 localhost citrusos\\n\" > /etc/hosts
 printf \"nameserver 1.1.1.1\\nnameserver 9.9.9.9\\n\" > /etc/resolv.conf
 mkdir -p /var/lib/containers /run/sshd /var/log/s6
 ssh-keygen -A >/dev/null
-passwd -l root >/dev/null 2>&1 || true
+# Jangan dikunci: sebagian PAM menolak akun terkunci walau login pakai kunci.
+# Password acak + PasswordAuthentication no = tetap hanya kunci yang bisa masuk.
+echo \"root:\$(head -c 32 /dev/urandom | base64 | tr -d /=+)\" | chpasswd
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 '
-umount /rootfs/proc
+umount /rootfs/sys /rootfs/dev/pts /rootfs/dev /rootfs/proc 2>/dev/null || true
 "
 
 step "Konfigurasi Wi-Fi"
