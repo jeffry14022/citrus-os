@@ -53,12 +53,15 @@ step "Repack boot.img (kernel + initramfs kita)"
 adb shell "rm -rf $WORK; mkdir -p $WORK"
 adb push "$BASE_IMG" "$WORK/base.img" >/dev/null
 adb push "$IMAGE" "$WORK/Image" >/dev/null
-adb push "$IR/initramfs.cpio" "$WORK/ramdisk.cpio" >/dev/null
+# Nama BERBEDA dari ramdisk.cpio: "magiskboot unpack" akan menimpa file itu
+# dengan ramdisk milik base.img. Dulu initramfs kita ter-push ke nama yang sama
+# lalu hilang saat unpack, dan image hasilnya berisi ramdisk Magisk (13 file).
+adb push "$IR/initramfs.cpio" "$WORK/ramdisk-new.cpio" >/dev/null
 
 REP="$(adb shell "cd $WORK && cp /data/local/tmp/magiskboot . && \
   ./magiskboot unpack base.img >/dev/null 2>&1 || echo UNPACK_FAIL; \
   echo DT_SHA=\$(sha1sum dtb | cut -c1-40); \
-  cp Image kernel && cp ramdisk.cpio ramdisk.cpio.new && mv ramdisk.cpio.new ramdisk.cpio && \
+  cp Image kernel && cp ramdisk-new.cpio ramdisk.cpio && \
   ./magiskboot repack base.img out.img >/dev/null 2>&1 || echo REPACK_FAIL; \
   echo SIZE=\$(stat -c %s out.img)" 2>&1 | tr -d '\r')"
 printf '%s\n' "$REP" | sed 's/^/  /'
