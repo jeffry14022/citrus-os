@@ -109,6 +109,9 @@ Checked directly on the phone, not assumed from a spec sheet:
 | Tailscale dies on start | Android netfilter lacks the `nf_tables` backend `iptables` expects | `--netfilter-mode=off` (no subnet router / exit node) |
 | Tailscale: `network is unreachable` | tailscaled marks sockets with `fwmark 0x80000`; Android's `main` table has no default route | copy the default route from table 1030 into table `main` at boot |
 | Kernel build fails at vDSO | GCC 9 + LTO flags (`ld: bad -plugin-opt option`) | build with clang-10, as Xiaomi does |
+| Kernel fails at `wcd-mbhc-v2.c` | vendor guard `#if !LIME \|\| !CITRUS` is inverted (compiles with symbols undefined) | patch to `#if LIME \|\| CITRUS` |
+| `llvm-strip-10: unknown argument '-o'` | EFI stub Makefile uses a newer strip flag | disable `CONFIG_EFI` / `EFI_STUB` (Android never boots via EFI) |
+| `#if CONFIG_LITTLE_CPU_MASK` fails | captured `.config` has an empty int value | force `0` (means "all CPUs") |
 | Kernel build crawls on macOS | bind-mounted source over virtiofs | build inside the container filesystem, copy `Image` out |
 | Processes die when adb disconnects | init cgroup kills children on `exec` | start daemons through `su`/`magiskd`, detached with `setsid` |
 

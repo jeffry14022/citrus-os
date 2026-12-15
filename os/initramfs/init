@@ -44,25 +44,18 @@ waitpart() {
   return 1
 }
 
-VENDOR=$(waitpart vendor)     || die "partisi vendor tidak ditemukan"
 USERDATA=$(waitpart userdata) || die "partisi userdata tidak ditemukan"
 PERSIST=$(part persist || true)
 
-log "vendor=$VENDOR userdata=$USERDATA persist=${PERSIST:-tidak ada}"
+log "userdata=$USERDATA persist=${PERSIST:-tidak ada}"
 
-# --- 3. vendor + firmware + persist -----------------------------------------
-mkdir -p /vendor /persist
-mount -t ext4 -o ro "$VENDOR" /vendor || die "gagal mount vendor"
-# Driver Wi-Fi/modem/GPU mencari firmware di /lib/firmware.
-mount --bind /vendor/firmware /lib/firmware 2>/dev/null || log "vendor/firmware tidak ada"
+# --- 3. modem/persist --------------------------------------------------------
+# "vendor" adalah partisi logical di dalam super (dm-3) -> tidak bisa di-mount
+# tanpa Android. Modul + firmware Wi-Fi sudah dibawa di dalam rootfs.
+mkdir -p /persist /vendor/firmware_mnt
 [ -n "$PERSIST" ] && { mount -t ext4 -o ro "$PERSIST" /persist || log "gagal mount persist"; }
-
-# --- 4. modul kernel vendor --------------------------------------------------
-if [ -d /vendor/lib/modules ]; then
-  MODS=$(cat /vendor/lib/modules/modules.load 2>/dev/null)
-  [ -n "$MODS" ] && $BB modprobe -a -d /vendor/lib/modules $MODS 2>/dev/null
-  log "modul vendor dimuat (qca_cld3_wlan, dll)"
-fi
+MODEM=$(part modem || true)
+[ -n "$MODEM" ] && { mount -t vfat -o ro "$MODEM" /vendor/firmware_mnt 2>/dev/null || true; }
 
 # --- 5. userdata -> rootfs ---------------------------------------------------
 # Keputusan proyek: internal, bukan SD card (SD lambat & mudah korup untuk
@@ -74,16 +67,24 @@ ROOT=/mnt/citrus/rootfs
 [ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
 log "rootfs ditemukan: $ROOT"
 
+# Modul vendor ada di dalam rootfs (/lib/modules/vendor) supaya tidak bergantung
+# pada partisi vendor yang logical.
+if [ -d "$ROOT/lib/modules/vendor" ]; then
+  MODS=$(cat "$ROOT/lib/modules/vendor/modules.load" 2>/dev/null)
+  [ -n "$MODS" ] && $BB modprobe -a -d "$ROOT/lib/modules/vendor" $MODS 2>/dev/null
+  log "modul vendor dimuat"
+fi
+
 # --- 6. switch_root ----------------------------------------------------------
 mount --bind "$ROOT" /newroot
-mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/vendor /newroot/persist
+mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/vendor/firmware_mnt /newroot/persist
 mount --move /dev     /newroot/dev
 mount --move /proc    /newroot/proc
 mount --move /sys     /newroot/sys
 mount --move /run     /newroot/run
-mount --move /vendor  /newroot/vendor
 [ -n "$PERSIST" ] && mount --move /persist /newroot/persist
-mount --bind /newroot/vendor/firmware /newroot/lib/firmware 2>/dev/null || true
+# Firmware modem (partisi vfat) untuk keperluan nanti (sinyal).
+mount --bind /vendor/firmware_mnt /newroot/vendor/firmware_mnt 2>/dev/null || true
 
 # Selinux permissive kalau tersedia.
 echo 0 > /newroot/sys/fs/selinux/enforce 2>/dev/null || true

@@ -34,6 +34,26 @@ else
   printf '  wifi   : PERINGATAN, ~/.citrus-wifi tidak ada\n'
 fi
 
+# Modul kernel + firmware Wi-Fi: partisi "vendor" Android itu logical (dm-*),
+# tidak bisa di-mount tanpa Android, jadi dibawa ke dalam rootfs.
+VENDOR_TAR="$BUILD_DIR/os/vendor.tar.gz"
+if [ -f "$VENDOR_TAR" ]; then
+  VTMP="$BUILD_DIR/os/vendor.tmp"
+  rm -rf "$VTMP"; mkdir -p "$VTMP"
+  tar xzf "$VENDOR_TAR" -C "$VTMP"
+  R="$STAGE/citrus/rootfs"
+  mkdir -p "$R/lib/modules/vendor" "$R/lib/firmware/image"
+  cp -a "$VTMP/vendor/lib/modules/." "$R/lib/modules/vendor/"
+  cp -a "$VTMP/vendor/firmware/." "$R/lib/firmware/" 2>/dev/null || true
+  cp -a "$VTMP/vendor/firmware_mnt/image/." "$R/lib/firmware/image/" 2>/dev/null || true
+  # Salinan datar: sebagian driver meminta nama file tanpa prefiks image/.
+  cp -a "$VTMP/vendor/firmware_mnt/image/." "$R/lib/firmware/" 2>/dev/null || true
+  rm -rf "$VTMP"
+  printf '  vendor : %s modul + firmware Wi-Fi\n' "$(ls "$R/lib/modules/vendor" | wc -l | tr -d ' ')"
+else
+  printf '  vendor : PERINGATAN, vendor.tar.gz tidak ada (jalankan: make os-vendor)\n'
+fi
+
 USED_MB="$(du -sm "$STAGE" | cut -f1)"
 SIZE_MB=$(( USED_MB + EXTRA_MB ))
 # bulatkan ke kelipatan 128 MB

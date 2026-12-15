@@ -71,6 +71,9 @@ os-deploy: ## Kirim rootfs Citrus OS ke HP
 os-image: ## Bikin boot.img Citrus OS (kernel + initramfs sendiri)
 	@bash os/build-initramfs.sh $(ARGS)
 
+os-vendor: ## Ambil modul + firmware Wi-Fi dari HP (perlu Android hidup)
+	@bash os/fetch-vendor.sh
+
 os-rootfsimg: ## Bikin image userdata berisi /citrus/rootfs (untuk fastboot)
 	@bash os/mkimage.sh
 
@@ -86,4 +89,4 @@ logs: ## Lihat log server di HP
 clean: ## Hapus artefak build lokal (rootfs di HP tidak disentuh)
 	rm -rf build/rootfs build/dist
 
-.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-rootfsimg os-flash backup logs clean
+.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-vendor os-rootfsimg os-flash backup logs clean
