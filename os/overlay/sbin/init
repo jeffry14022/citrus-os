@@ -1,0 +1,25 @@
+#!/bin/sh
+# Citrus OS — PID 1.
+#
+# Initramfs kita sudah menyiapkan /dev, /proc, /sys, /vendor, /persist.
+# Di sini: siapkan cgroup v1 (Android tidak lagi melakukannya), hostname,
+# lalu serahkan supervisi ke s6.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export HOME=/root
+
+echo 0 > /proc/sys/kernel/printk_ratelimit 2>/dev/null || true
+
+# --- cgroup v1: Podman/crun butuh hierarchy klasik ---------------------------
+if [ -d /sys/fs/cgroup ]; then
+  for c in cpu cpuacct cpuset memory blkio devices freezer pids; do
+    mkdir -p "/sys/fs/cgroup/$c"
+    mount -t cgroup -o "$c" none "/sys/fs/cgroup/$c" 2>/dev/null || true
+  done
+fi
+
+# --- identitas ---------------------------------------------------------------
+hostname citrusos 2>/dev/null || true
+
+# --- s6 sebagai supervisor ---------------------------------------------------
+mkdir -p /var/log/s6 /run
+exec /usr/bin/s6-svscan /etc/s6/services

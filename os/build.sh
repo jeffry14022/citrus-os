@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Build rootfs Citrus OS (Debian bookworm minimal, arm64) di dalam Docker.
+#
+#   bash os/build.sh                 # hasil: build/os/rootfs.tar.gz
+#   WIFI_SSID=rumah WIFI_PASS=rahasia bash os/build.sh
+#
+# Rootfs ini dipakai oleh initramfs Citrus OS (os/initramfs/init) di
+# /data/citrus/rootfs. Tidak ada systemd; init = s6-svscan.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+KIT="$(cd "$ROOT/.." && pwd)"
+BUILD="$KIT/build/os"
+DIST="$KIT/build/dist"
+OUT="$DIST/citrus-os-rootfs.tar.gz"
+IMG="citrus-os-builder"
+WIFI_SSID="${WIFI_SSID:-}"
+WIFI_PASS="${WIFI_PASS:-}"
+SSH_PUBKEY="${SSH_PUBKEY:-$HOME/.ssh/id_ed25519_poco.pub}"
+
+mkdir -p "$BUILD" "$DIST"
+
+step() { printf '\n\033[36m==> %s\033[0m\n' "$*"; }
+
+step "Siapkan kunci SSH"
+if [ ! -f "$SSH_PUBKEY" ]; then
+  echo "Kunci $SSH_PUBKEY tidak ada. Membuat kunci baru di $BUILD/ssh/ ..."
+  mkdir -p "$BUILD/ssh"
+  ssh-keygen -t ed25519 -N '' -C citrus-os -f "$BUILD/ssh/id_ed25519" >/dev/null
+  SSH_PUBKEY="$BUILD/ssh/id_ed25519.pub"
+  echo "Simpan kunci privatnya: $BUILD/ssh/id_ed25519"
+fi
+
+step "Build di Docker (dibutuhkan Docker Desktop / engine arm64)"
+docker rm -f "$IMG" >/dev/null 2>&1 || true
+docker run -d --name "$IMG" --platform linux/arm64 debian:bookworm sleep infinity >/dev/null
+
+docker exec "$IMG" bash -c "apt-get update -qq && apt-get install -y -qq debootstrap >/dev/null"
+
+step "debootstrap Debian bookworm arm64 (minbase)"
+docker exec "$IMG" bash -c "
+set -e
+debootstrap --arch=arm64 --variant=minbase --include=ca-certificates bookworm /rootfs http://deb.debian.org/debian >/tmp/debootstrap.log 2>&1
+echo 'debootstrap selesai'
+"
+
+step "Salin overlay"
+docker cp "$ROOT/overlay/." "$IMG:/rootfs/"
+# Kunci SSH (authorized_keys root)
+docker exec "$IMG" mkdir -p /rootfs/root/.ssh
+docker cp "$SSH_PUBKEY" "$IMG:/rootfs/root/.ssh/authorized_keys"
+docker exec "$IMG" chmod 700 /rootfs/root/.ssh /rootfs/root/.ssh/authorized_keys
+
+step "Konfigurasi paket di dalam rootfs"
+docker exec "$IMG" bash -c "
+set -e
+export DEBIAN_FRONTEND=noninteractive
+mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys
+mount -t proc proc /rootfs/proc
+chroot /rootfs bash -c '
+set -e
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends \
+  openssh-server s6 iproute2 iputils-ping curl wget ca-certificates nano less htop procps \
+  kmod locales tzdata rsync file \
+  wpa_supplicant isc-dhcp-client iw rfkill wireless-regdb \
+  podman crun conmon uidmap slirp4netns fuse-overlayfs containers-common >/tmp/apt.log 2>&1
+ln -sf /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
+echo citrusos > /etc/hostname
+printf \"127.0.0.1 localhost citrusos\\n::1 localhost citrusos\\n\" > /etc/hosts
+printf \"nameserver 1.1.1.1\\nnameserver 9.9.9.9\\n\" > /etc/resolv.conf
+mkdir -p /var/lib/containers /run/sshd /var/log/s6
+ssh-keygen -A >/dev/null
+passwd -l root >/dev/null 2>&1 || true
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+'
+umount /rootfs/proc
+"
+
+step "Konfigurasi Wi-Fi"
+if [ -n "$WIFI_SSID" ] && [ -n "$WIFI_PASS" ]; then
+  docker exec "$IMG" bash -c "cat > /rootfs/etc/citrus/wifi.conf <<EOF
+ssid=$WIFI_SSID
+psk=$WIFI_PASS
+EOF
+chmod 600 /rootfs/etc/citrus/wifi.conf"
+  echo "Wi-Fi terpasang: $WIFI_SSID"
+else
+  echo "WIFI_SSID/WIFI_PASS tidak diberikan; contoh ada di /etc/citrus/wifi.conf.example"
+fi
+
+step "Pack rootfs"
+docker exec "$IMG" tar -C /rootfs -czf /tmp/rootfs.tar.gz .
+docker cp "$IMG:/tmp/rootfs.tar.gz" "$OUT"
+docker rm -f "$IMG" >/dev/null
+
+printf '\n  rootfs : %s (%s)\n' "$OUT" "$(du -h "$OUT" | cut -f1)"
+printf '  isi    : %s file\n' "$(tar tzf "$OUT" | wc -l | tr -d ' ')"
+printf '\nDeploy ke HP:\n  bash os/deploy.sh\n'

@@ -1,0 +1,58 @@
+#!/bin/sh
+# Wi-Fi: wpa_supplicant + DHCP, diulang kalau koneksi putus.
+# Kredensial dibaca dari /etc/citrus/wifi.conf (mode 600):
+#   ssid=namawifi
+#   psk=rahasia
+exec 2>&1
+
+CONF=/etc/citrus/wifi.conf
+RUN=/run/wpa_supplicant
+
+if [ ! -f "$CONF" ]; then
+  echo "wifi: $CONF tidak ada, service menunggu 60 detik"
+  sleep 60
+  exit 0
+fi
+
+SSID=$(sed -n 's/^ssid=//p' "$CONF" | head -1)
+PSK=$(sed -n 's/^psk=//p' "$CONF" | head -1)
+[ -n "$SSID" ] || { echo "wifi: ssid kosong"; sleep 60; exit 0; }
+
+mkdir -p "$RUN"
+rfkill unblock wlan 2>/dev/null || true
+sleep 2
+
+WPA_CONF=$RUN/wpa.conf
+umask 077
+{
+  echo "ctrl_interface=$RUN"
+  echo "update_config=1"
+  echo "country=ID"
+  echo "network={"
+  echo "  ssid=\"$SSID\""
+  if [ -n "$PSK" ]; then
+    echo "  psk=\"$PSK\""
+  else
+    echo "  key_mgmt=NONE"
+  fi
+  echo "}"
+} > "$WPA_CONF"
+
+echo "wifi: menyambung ke \"$SSID\""
+wpa_supplicant -B -i wlan0 -c "$WPA_CONF"
+iw dev wlan0 set power_save off 2>/dev/null || true
+
+# DHCP; resolv.conf ditulis oleh dhclient.
+dhclient -4 -1 wlan0 || echo "wifi: DHCP gagal, coba lagi nanti"
+
+while :; do
+  sleep 30
+  if ! iw dev wlan0 link 2>/dev/null | grep -q "Connected to"; then
+    echo "wifi: terputus, menyambung ulang"
+    pkill -f "wpa_supplicant -B -i wlan0" 2>/dev/null || true
+    sleep 3
+    wpa_supplicant -B -i wlan0 -c "$WPA_CONF"
+    sleep 5
+    dhclient -4 -1 wlan0 || true
+  fi
+done

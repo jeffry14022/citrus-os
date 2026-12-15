@@ -1,0 +1,99 @@
+#!/bin/busybox sh
+# Citrus OS — initramfs init.
+#
+# Tugas: siapkan /dev, cari partisi, mount vendor/firmware/persist, mount userdata,
+# lalu switch_root ke rootfs Citrus OS dan serahkan ke s6.
+# Tanpa Android, tanpa Magisk, tanpa systemd.
+
+export PATH=/bin:/sbin
+BB=/bin/busybox
+log() { echo "citrus: $*" > /dev/kmsg; }
+die() { log "GAGAL: $*"; log "masuk shell darurat (tidak ada konsol: gunakan fastboot)"; exec $BB sh; }
+
+# --- 1. filesystem dasar -----------------------------------------------------
+mount -t proc     proc     /proc
+mount -t sysfs    sysfs    /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || mount -t tmpfs tmpfs /dev
+mkdir -p /dev/pts /dev/shm /run /mnt /newroot /lib/firmware
+mount -t devpts devpts /dev/pts
+mount -t tmpfs  tmpfs  /run
+# /dev/shm cukup besar untuk Podman/crun
+mount -t tmpfs -o size=256m tmpfs /dev/shm
+
+# --- 2. cari partisi lewat uevent (by-name tidak ada tanpa ueventd Android) ---
+part() {
+  # part <PARTNAME> -> cetak /dev/block/<dev>
+  for u in /sys/class/block/*/uevent; do
+    [ -r "$u" ] || continue
+    name=$(sed -n 's/^PARTNAME=//p' "$u")
+    [ "$name" = "$1" ] || continue
+    dev=$(basename "$(dirname "$u")")
+    echo "/dev/block/$dev"
+    return 0
+  done
+  return 1
+}
+
+waitpart() {
+  i=0
+  while [ $i -lt 100 ]; do
+    p=$(part "$1") && { echo "$p"; return 0; }
+    $BB sleep 0.1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+VENDOR=$(waitpart vendor)     || die "partisi vendor tidak ditemukan"
+USERDATA=$(waitpart userdata) || die "partisi userdata tidak ditemukan"
+PERSIST=$(part persist || true)
+
+log "vendor=$VENDOR userdata=$USERDATA persist=${PERSIST:-tidak ada}"
+
+# --- 3. vendor + firmware + persist -----------------------------------------
+mkdir -p /vendor /persist
+mount -t ext4 -o ro "$VENDOR" /vendor || die "gagal mount vendor"
+# Driver Wi-Fi/modem/GPU mencari firmware di /lib/firmware.
+mount --bind /vendor/firmware /lib/firmware 2>/dev/null || log "vendor/firmware tidak ada"
+[ -n "$PERSIST" ] && { mount -t ext4 -o ro "$PERSIST" /persist || log "gagal mount persist"; }
+
+# --- 4. modul kernel vendor --------------------------------------------------
+if [ -d /vendor/lib/modules ]; then
+  MODS=$(cat /vendor/lib/modules/modules.load 2>/dev/null)
+  [ -n "$MODS" ] && $BB modprobe -a -d /vendor/lib/modules $MODS 2>/dev/null
+  log "modul vendor dimuat (qca_cld3_wlan, dll)"
+fi
+
+# --- 5. userdata -> rootfs ---------------------------------------------------
+# Opsi A: partisi SD berlabel "citrus" (aman, /data tetap terenkripsi).
+# Opsi B: /data/citrus/rootfs (butuh userdata tidak terenkripsi: fastboot -w).
+SD=$(part citrus || true)
+if [ -n "$SD" ]; then
+  log "rootfs dari SD: $SD"
+  mount -t ext4 -o rw "$SD" /mnt || die "gagal mount partisi citrus di SD"
+  ROOT=/mnt/rootfs
+else
+  mount -t f2fs -o rw "$USERDATA" /mnt 2>/dev/null || \
+    mount -t ext4 -o rw "$USERDATA" /mnt || die "gagal mount userdata (pernah di-fastboot -w?)"
+  ROOT=/mnt/citrus/rootfs
+fi
+
+[ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
+log "rootfs ditemukan: $ROOT"
+
+# --- 6. switch_root ----------------------------------------------------------
+mount --bind "$ROOT" /newroot
+mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/vendor /newroot/persist
+mount --move /dev     /newroot/dev
+mount --move /proc    /newroot/proc
+mount --move /sys     /newroot/sys
+mount --move /run     /newroot/run
+mount --move /vendor  /newroot/vendor
+[ -n "$PERSIST" ] && mount --move /persist /newroot/persist
+mount --bind /newroot/vendor/firmware /newroot/lib/firmware 2>/dev/null || true
+
+# Selinux permissive kalau tersedia.
+echo 0 > /newroot/sys/fs/selinux/enforce 2>/dev/null || true
+
+log "switch_root ke Citrus OS"
+exec $BB switch_root /newroot /sbin/init

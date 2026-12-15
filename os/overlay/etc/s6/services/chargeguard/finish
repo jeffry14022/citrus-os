@@ -1,0 +1,5 @@
+#!/bin/sh
+# Saat service dihentikan, sambungkan lagi arus charging supaya HP tidak
+# tertinggal dalam keadaan "tidak mengisi".
+echo 0 > /sys/class/power_supply/battery/input_suspend 2>/dev/null || true
+echo "$(date '+%F %T') chargeguard berhenti, charging ON"

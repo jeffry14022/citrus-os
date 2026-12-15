@@ -62,6 +62,12 @@ flash-kernel: ## Tanam kernel kustom ke boot.img + flash + reboot
 containers: ## Pasang Podman/crun + shim `docker` di chroot
 	@adb shell '/debug_ramdisk/su -c "chroot /data/local/ubuntu/rootfs /usr/bin/env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -s"' < scripts/17-podman-setup.sh
 
+os: ## Build rootfs Citrus OS (Debian minimal) -> build/dist/citrus-os-rootfs.tar.gz
+	@bash os/build.sh
+
+os-deploy: ## Kirim rootfs Citrus OS ke HP
+	@bash os/deploy.sh
+
 backup: ## Backup rootfs ke /sdcard lalu tarik ke Mac
 	@bash scripts/50-backup.sh
 
@@ -71,4 +77,4 @@ logs: ## Lihat log server di HP
 clean: ## Hapus artefak build lokal (rootfs di HP tidak disentuh)
 	rm -rf build/rootfs build/dist
 
-.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers backup logs clean
+.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy backup logs clean

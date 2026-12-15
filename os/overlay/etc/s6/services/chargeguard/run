@@ -1,0 +1,31 @@
+#!/bin/sh
+# Penjaga baterai: jaga kapasitas di antara 72% dan 80% supaya baterai tidak
+# terus-menerus penuh (bengkak) saat HP jadi server 24/7.
+#
+# Cara kerja: Qualcomm PMI632 di citrus punya saklar input charging
+# (/sys/class/power_supply/battery/input_suspend). Menulis 1 memutus arus
+# masuk (HP jalan dari baterai), 0 menyambung lagi. Ini metode yang sama
+# dipakai ACC untuk perangkat tanpa batas charge berbasis hardware.
+set -u
+S=/sys/class/power_supply/battery
+HI=${HI:-80}
+LO=${LO:-72}
+
+echo "$(date '+%F %T') chargeguard mulai (jendela ${LO}-${HI}%)"
+
+while :; do
+  cap=$(cat "$S/capacity" 2>/dev/null || echo 0)
+  susp=$(cat "$S/input_suspend" 2>/dev/null || echo 0)
+  case "$cap" in ''|*[!0-9]*) cap=0 ;; esac
+
+  if [ "$cap" -ge "$HI" ] && [ "$susp" != "1" ]; then
+    if echo 1 > "$S/input_suspend" 2>/dev/null; then
+      echo "$(date '+%F %T') ${cap}% -> charging OFF"
+    fi
+  elif [ "$cap" -le "$LO" ] && [ "$susp" != "0" ]; then
+    if echo 0 > "$S/input_suspend" 2>/dev/null; then
+      echo "$(date '+%F %T') ${cap}% -> charging ON"
+    fi
+  fi
+  sleep 30
+done

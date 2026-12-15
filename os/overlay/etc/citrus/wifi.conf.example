@@ -1,0 +1,3 @@
+# Salin ke /etc/citrus/wifi.conf lalu isi (mode 600).
+ssid=namawifi
+psk=rahasiawifi
