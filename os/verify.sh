@@ -32,7 +32,9 @@ echo "box64 handler : $([ -f /proc/sys/fs/binfmt_misc/box64 ] && echo ada || ech
 printf '%s\n' "$RES" | sed 's/^/  /'
 
 step "s6 services"
-"${SSH[@]}" 'sudo -n true 2>/dev/null; for s in /etc/s6/services/*/; do n=$(basename "$s"); st=$(cat "/run/s6/services/$n/status" 2>/dev/null || echo '-'); printf "  %-14s %s\n" "$n" "$st"; done 2>/dev/null || echo "  (status s6 tidak terbaca)"'
+# Status asli s6 ada di <service>/supervise/status (biner), bukan
+# /run/s6/services. s6-svstat membacanya dengan benar.
+"${SSH[@]}" 'for d in /etc/s6/services/*/; do n=$(basename "$d"); printf "  %-14s %s\n" "$n" "$(s6-svstat "$d" 2>/dev/null || echo "-")"; done'
 
 step "Jaringan"
 "${SSH[@]}" 'ip -brief addr show 2>/dev/null | grep -v " lo " | sed "s/^/  /"; echo "  route : $(ip route | head -1)"'

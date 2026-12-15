@@ -98,7 +98,8 @@ apt-get install -y -qq --no-install-recommends \
   kmod locales tzdata rsync file \
   busybox-static \
   wpasupplicant isc-dhcp-client iw rfkill wireless-regdb \
-  podman crun conmon uidmap slirp4netns fuse-overlayfs golang-github-containers-common >/tmp/apt.log 2>&1
+  podman crun conmon uidmap slirp4netns fuse-overlayfs golang-github-containers-common \
+  containernetworking-plugins >/tmp/apt.log 2>&1
 ln -sf /usr/share/zoneinfo/Asia/Jakarta /etc/localtime
 echo citrusos > /etc/hostname
 # Kernel ini tanpa devtmpfs: node device diisi oleh mdev (busybox) lewat
