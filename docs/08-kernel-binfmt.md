@@ -97,6 +97,7 @@ Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
 | `cam_irq_controller.occflags-y` | Makefile vendor tidak diakhiri newline, tempelan menempel | patcher menambah newline sebelum menempel |
 | `No rule to make target 'net/netfilter/xt_DSCP.o'` | Makefile menyebut `xt_DSCP.o`, file aslinya `xt_dscp.c` | `CONFIG_NETFILTER_XT_TARGET_DSCP` dimatikan |
 | `No rule to make target 'net/netfilter/xt_TCPMSS.o'` | hal yang sama: file-nya `xt_tcpmss.c` | `CONFIG_NETFILTER_XT_TARGET_TCPMSS` dimatikan |
+| `FT8719/focaltech_config.h: include/firmware/fw_sample.i: No such file` | firmware sentuh Xiaomi tidak ada di repo publik | `CONFIG_TOUCHSCREEN_FT8719` dimatikan (server headless; tidak ada risiko mengirim firmware palsu ke controller) |
 | HP berhenti di logo POCO, adb/fastboot tidak muncul | Image ditautkan `ld.lld-10` (Xiaomi memakai GNU ld) | build ulang dengan `LD=aarch64-linux-gnu-ld` |
 | HP tetap berhenti di logo setelah GNU ld dipakai | `CONFIG_EFI` dimatikan demi `llvm-strip -o` | build GCC 9.4 + EFI menyala (`scripts/kernel/build-parity.sh`) |
 
@@ -113,9 +114,19 @@ dan initramfs debug yang menulis ke partisi `cache` tetap berguna.
 ## Flash
 
 ```bash
+python3 scripts/kernel/repack-boot.py \
+  --base build/stock/magisk_patched-bootstrap.img \
+  --kernel build/kernel/Image --out build/os/boot-candidate.img
+
 bash scripts/16-flash-kernel.sh              # pack + verifikasi + flash + reboot
 bash scripts/16-flash-kernel.sh --no-flash   # bikin image saja
 ```
+
+`repack-boot.py` merakit image di host (tanpa adb/magiskboot di HP). Bukti
+kebenarannya: image dirakit ulang dari isinya sendiri dan hasilnya identik
+byte-per-byte (`--self-test`). Perhatikan bahwa partisi `boot` bukan hanya boot
+image: setelah DTB ada blok AVB (`AVB0`) dan footer `AVBf`; keduanya disalin apa
+adanya.
 
 Skrip memakai `build/stock/magisk_patched-bootstrap.img` sebagai dasar, mengganti
 **hanya** bagian `kernel`, lalu memverifikasi:

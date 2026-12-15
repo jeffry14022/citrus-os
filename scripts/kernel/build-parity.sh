@@ -44,11 +44,21 @@ scripts/config --file .config \
   -d MODULE_SIG_FORCE -d MODULE_SIG_ALL \
   -d LOCALVERSION_AUTO \
   -d EXFAT_FS \
+  -d NETFILTER_XT_TARGET_DSCP -d NETFILTER_XT_TARGET_TCPMSS \
+  -d TOUCHSCREEN_FT8719 \
   --set-val LITTLE_CPU_MASK 0 --set-val BIG_CPU_MASK 0 \
   --set-str LOCALVERSION "-perf-g1a6087bc0325-dirty"
 # LITTLE/BIG_CPU_MASK: simbol baru di tree ini, tanpa nilai default, jadi
 # `olddefconfig` berhenti menanyakan. Nilai 0 berarti "tidak dibatasi" —
 # kernel/cpu.c memakai cabang #else (cpu_lp_mask = cpu_possible_mask).
+#
+# Yang sengaja dimatikan karena cacat tree (bukan pilihan):
+#   EXFAT_FS       : fs/exfat/xattr.c beda generasi dengan API VFS sendiri
+#   XT_TARGET_DSCP/TCPMSS : Makefile menulis xt_DSCP.o, file aslinya xt_dscp.c
+#   TOUCHSCREEN_FT8719 : menyertakan firmware sentuh Xiaomi yang tidak ada di
+#                        repo publik; membangunnya dengan file kosong berisiko
+#                        mengirim firmware palsu ke controller sentuh
+#   EFI/EFI_STUB   : TIDAK dimatikan (dulu mati hanya karena llvm-strip)
 MA="ARCH=arm64 CC=aarch64-linux-gnu-gcc CROSS_COMPILE=aarch64-linux-gnu- LD=aarch64-linux-gnu-ld AR=aarch64-linux-gnu-ar NM=aarch64-linux-gnu-nm OBJCOPY=aarch64-linux-gnu-objcopy OBJDUMP=aarch64-linux-gnu-objdump STRIP=aarch64-linux-gnu-strip"
 make $MA olddefconfig </dev/null
 make $MA -j$(nproc) Image
