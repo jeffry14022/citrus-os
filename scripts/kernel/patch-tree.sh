@@ -60,4 +60,22 @@ for h in $(grep -rl '^#define TRACE_INCLUDE_PATH \.$' techpack --include='*trace
   say "trace: $h -> TRACE_INCLUDE_PATH ../../$rel"
 done
 
+# --- 4. flag plugin LTO yang ditolak GNU ld --------------------------------
+# Makefile menambahkan "-plugin-opt=-warn-stack-size=..." dan
+# arch/arm64/Makefile menambahkan "-plugin-opt=-code-model=large" TANPA syarat.
+# Itu opsi plugin LTO yang hanya dikenal ld.lld; GNU ld (yang dipakai Xiaomi,
+# dan kita) menolaknya: "bad -plugin-opt option". LTO di build kita mati, jadi
+# dua baris itu dikomentari. Idempoten: setelah dikomentari, polanya tak cocok.
+comment_ldflag() {
+  f=$1; pat=$2
+  grep -q -- "$pat" "$f" || return 0
+  awk -v pat="$pat" '
+    index($0, pat) == 1 { print "#citrus# (LTO-only, ditolak GNU ld) " $0; next }
+    { print }
+  ' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+  say "ldflag: $f -> $pat dimatikan"
+}
+comment_ldflag Makefile 'KBUILD_LDFLAGS	+= -plugin-opt=-warn-stack-size'
+comment_ldflag arch/arm64/Makefile 'KBUILD_LDFLAGS_MODULE	+= -plugin-opt=-code-model=large'
+
 say "selesai"
