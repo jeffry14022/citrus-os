@@ -2,6 +2,7 @@
 # Flash Citrus OS ke HP: image userdata (rootfs) + boot.img (kernel + initramfs).
 #
 #   bash os/flash.sh                 # userdata + boot, lalu reboot
+#   bash os/flash.sh --wipe          # fastboot -w dulu (hapus metadata FBE lama)
 #   bash os/flash.sh --boot-only     # hanya boot.img
 #   bash os/flash.sh --userdata-only # hanya rootfs
 #
@@ -14,10 +15,12 @@ DATA_IMG="$BUILD_DIR/os/userdata-citrus.img"
 
 DO_BOOT=1
 DO_DATA=1
+WIPE=0
 for a in "$@"; do
   case "$a" in
     --boot-only) DO_DATA=0 ;;
     --userdata-only) DO_BOOT=0 ;;
+    --wipe) WIPE=1 ;;
     *) die "Argumen tidak dikenal: $a" ;;
   esac
 done
@@ -30,6 +33,13 @@ step "Masuk fastboot"
 adb reboot bootloader 2>/dev/null || true
 for _ in $(seq 1 30); do fastboot devices | grep -q fastboot && break; sleep 2; done
 fastboot devices | grep -q fastboot || die "HP tidak masuk fastboot."
+
+if [ "$WIPE" -eq 1 ]; then
+  step "Hapus userdata + metadata (fastboot -w)"
+  # Wajib sebelum boot Citrus: kalau tidak, sisa enkripsi FBE Android dan
+  # kunci di partisi metadata bisa membuat /data tidak bisa dipakai.
+  fastboot -w
+fi
 
 if [ "$DO_DATA" -eq 1 ]; then
   step "Flash userdata /citrus/rootfs ($(du -h "$DATA_IMG" | cut -f1))"
