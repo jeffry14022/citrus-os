@@ -12,8 +12,13 @@
 #   bash scripts/17-test-kernel.sh                       # pakai build/stock/magisk_kernel-custom.img
 #   IMG=path/to/boot.img bash scripts/17-test-kernel.sh
 #   TIMEOUT=180 bash scripts/17-test-kernel.sh
+#   bash scripts/17-test-kernel.sh --recover             # hanya pulihkan Android
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
+
+# --recover: HP sedang hang, kita hanya perlu kembali ke Android.
+RECOVER_ONLY=0
+[ "${1:-}" = "--recover" ] && RECOVER_ONLY=1
 
 IMG="${IMG:-$BUILD_DIR/stock/magisk_kernel-custom.img}"
 RECOVERY="$BUILD_DIR/stock/magisk_patched-bootstrap.img"
@@ -56,8 +61,19 @@ recover() {
   exit 1
 }
 
+if [ "$RECOVER_ONLY" -eq 1 ]; then
+  step "Mode pemulihan saja"
+  if adb shell true >/dev/null 2>&1; then
+    c_green "Android sudah hidup; tidak ada yang perlu dipulihkan."
+    exit 0
+  fi
+  recover
+fi
+
 step "Flash kandidat"
-adb reboot bootloader >/dev/null 2>&1 || true
+if adb shell true >/dev/null 2>&1; then
+  adb reboot bootloader >/dev/null 2>&1 || true
+fi
 wait_fastboot 60 || die "tidak masuk fastboot"
 flash "$IMG"
 
