@@ -25,8 +25,15 @@ collect() {
     step "Android belum hidup — pulihkan dulu"
     local rf="$BUILD_DIR/stock/magisk_patched-bootstrap.img"
     [ -f "$rf" ] || die "image pemulihan tidak ada: $rf"
-    fastboot devices 2>/dev/null | grep -q fastboot || \
-      die "HP harus di fastboot: tahan Volume Bawah + Power ±12 detik, lalu ulangi"
+    fastboot devices 2>/dev/null | grep -q fastboot || {
+      printf '  Menunggu fastboot (tahan Volume Bawah + Power ±12 detik), maks %s detik...\n' "${WAIT_FASTBOOT:-900}"
+      local i=0
+      while [ "$i" -lt "${WAIT_FASTBOOT:-900}" ]; do
+        fastboot devices 2>/dev/null | grep -q fastboot && break
+        sleep 2; i=$((i + 2))
+      done
+      fastboot devices 2>/dev/null | grep -q fastboot || die "HP tidak masuk fastboot"
+    }
     fastboot flash boot "$rf" 2>&1 | tail -2
     fastboot reboot >/dev/null 2>&1
     adb wait-for-device
