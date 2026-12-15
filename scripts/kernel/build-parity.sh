@@ -40,8 +40,10 @@ scripts/config --file .config \
   -e USER_NS -e PID_NS -e IPC_NS \
   -e SYSVIPC \
   -e CGROUP_PIDS -e CGROUP_DEVICE \
+  -e STUNE_ASSIST \
   -d MODULE_SIG_FORCE -d MODULE_SIG_ALL \
   -d LOCALVERSION_AUTO \
+  -d EXFAT_FS \
   --set-val LITTLE_CPU_MASK 0 --set-val BIG_CPU_MASK 0 \
   --set-str LOCALVERSION "-perf-g1a6087bc0325-dirty"
 # LITTLE/BIG_CPU_MASK: simbol baru di tree ini, tanpa nilai default, jadi
