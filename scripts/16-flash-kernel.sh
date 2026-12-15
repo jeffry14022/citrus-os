@@ -28,7 +28,12 @@ require_device
 need fastboot
 
 step "Cek kernel"
-head -c4 "$IMAGE" | od -An -tx1 | tr -d '\n' | grep -q '4d 5a' || die "Bukan ARM64 Image (magic 4d 5a)"
+# Header ARM64 Image: magic "ARM\x64" (41 52 4d 64) di offset 0x38, bukan di
+# awal file. Yang di awal adalah instruksi branch.
+# Jangan pakai grep -q di ujung pipe: ia menutup pipe lebih awal, dd kena
+# SIGPIPE, dan "set -o pipefail" menganggapnya gagal walau magic-nya benar.
+magic=$(dd if="$IMAGE" bs=1 skip=56 count=4 2>/dev/null | od -An -tx1 | tr -d ' \n')
+[ "$magic" = "41524d64" ] || die "Bukan ARM64 Image (magic di offset 0x38 tidak ada)"
 printf '  file   : %s\n  ukuran : %s\n' "$IMAGE" "$(du -h "$IMAGE" | cut -f1)"
 
 step "Rain workdir di HP"
@@ -53,14 +58,14 @@ printf '%s' "$REP" | grep -q REPACK_FAIL && die "repack gagal"
 step "Verifikasi image hasil"
 VER="$(adb shell "cd $WORK && rm -rf chk && mkdir chk && cd chk && \
   cp ../out.img . && ../magiskboot unpack out.img >/dev/null 2>&1 || echo UNPACK2_FAIL; \
-  echo K_MAGIC=\$(head -c2 kernel | od -An -tx1 | tr -d ' '); \
+  echo K_MAGIC=\$(dd if=kernel bs=1 skip=56 count=4 2>/dev/null | od -An -tx1 | tr -d ' '); \
   echo K_SHA=\$(sha1sum kernel | cut -c1-40); \
   echo D_SHA=\$(sha1sum dtb | cut -c1-40)" 2>&1 | tr -d '\r')"
 printf '%s\n' "$VER" | sed 's/^/  /'
 K_SHA_LOCAL="$(shasum -a 1 "$IMAGE" | cut -c1-40)"
 K_SHA_DEV="$(printf '%s\n' "$VER" | sed -n 's/^K_SHA=//p')"
 [ "$K_SHA_LOCAL" = "$K_SHA_DEV" ] || die "kernel di image tidak sama dengan Image lokal ($K_SHA_LOCAL vs $K_SHA_DEV)"
-printf '%s' "$VER" | grep -q 'K_MAGIC=4d5a' || die "kernel di image bukan ARM64 Image"
+case "$VER" in *'K_MAGIC=41524d64'*) : ;; *) die "kernel di image bukan ARM64 Image" ;; esac
 D_BASE="$(printf '%s\n' "$REP" | sed -n 's/^DT_SHA=//p')"
 D_NEW="$(printf '%s\n' "$VER" | sed -n 's/^D_SHA=//p')"
 [ "$D_BASE" = "$D_NEW" ] || die "dtb berubah ($D_BASE vs $D_NEW)"
