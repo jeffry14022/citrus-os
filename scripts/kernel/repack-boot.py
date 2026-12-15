@@ -152,6 +152,8 @@ def main():
     ap.add_argument("--base", required=True, help="boot.img dasar (AVB netral)")
     ap.add_argument("--kernel", help="Image mentah pengganti (akan digzip)")
     ap.add_argument("--no-gzip", action="store_true", help="simpan kernel mentah")
+    ap.add_argument("--add-cmdline", metavar="TEKS",
+                    help="tambahkan parameter ke cmdline (mis. 'panic=5 oops=panic')")
     ap.add_argument("--out", help="file hasil")
     ap.add_argument("--self-test", metavar="IMG",
                     help="rakit ulang isi image itu sendiri dan bandingkan")
@@ -193,6 +195,14 @@ def main():
           f"{' (mentah)' if a.no_gzip else ' (gzip)'}")
 
     out = img.build(kern, pad_to=len(data), ident=img.id)
+    if a.add_cmdline:
+        # cmdline ada di offset 64 (512 byte). Tambahan harus muat.
+        old = out[64:576].split(b"\x00", 1)[0]
+        new = old + b" " + a.add_cmdline.encode()
+        if len(new) > 512:
+            raise SystemExit(f"cmdline terlalu panjang ({len(new)} > 512 byte)")
+        out = out[:64] + new.ljust(512, b"\x00") + out[576:]
+        print(f"  cmdline: {new.decode()}")
     open(a.out, "wb").write(out)
     print(f"  image  : {a.out} ({len(out):,} byte)")
 
