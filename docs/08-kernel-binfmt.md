@@ -34,11 +34,43 @@ audio, exfat, …) menolak dimuat.
 ## Build
 
 ```bash
-bash scripts/15-build-kernel.sh        # Docker + clang-10, hasil: build/kernel/Image
+bash scripts/kernel/build-parity.sh    # GCC 9.4 + config stok, hasil: build/kernel/Image
 ```
 
-Build memakai image `citrus-kernel-builder` (Ubuntu 20.04 + clang-10 + cross
-gcc). GCC 9 gagal di tahap vDSO (`ld: bad -plugin-opt option`), clang tidak.
+Build memakai container `kbuilder` (Ubuntu 20.04 + clang-10 + cross gcc 9.4).
+
+### Kenapa EFI wajib menyala (dan kenapa build lama mematikannya)
+
+Config stok menyalakan seluruh jalur EFI:
+
+```
+CONFIG_EFI=y
+CONFIG_EFI_STUB=y
+CONFIG_EFI_ARMSTUB=y
+CONFIG_EFI_ARMSTUB_DTB_LOADER=y     # menerima DTB dari bootloader via EFI
+```
+
+Build clang-10 sebelumnya **mematikan EFI bukan karena tidak dibutuhkan**, tapi
+karena `llvm-strip-10: unknown argument '-o'` — EFI stub memakai `strip -o` yang
+hanya ada di binutils versi baru. Kalau ABL Xiaomi menyerahkan DTB lewat jalur
+EFI (`EFI_ARMSTUB_DTB_LOADER`), kernel tanpa EFI stub masuk tanpa DTB dan mati
+sebelum mencetak apa pun: logo POCO diam, tanpa adb, initramfs tidak jalan,
+pstore tidak terisi. Itu persis gejala kita.
+
+Build dengan **GCC 9.4** (`aarch64-linux-gnu-strip`) menyelesaikan masalah alat
+tersebut, jadi EFI bisa dikembalikan persis seperti stok.
+
+GCC 9 juga memakai `ld` yang sama tuanya dengan build Xiaomi, dan config yang
+dipakai hanya berbeda di simbol yang benar-benar dibutuhkan Citrus OS:
+
+| Simbol | Alasan |
+|---|---|
+| `BINFMT_MISC` | box64 / Wine / MT5 |
+| `USER_NS`, `PID_NS`, `IPC_NS`, `SYSVIPC` | container |
+| `CGROUP_PIDS`, `CGROUP_DEVICE` | container |
+| `MODULE_SIG_FORCE` mati | modul vendor tidak ditandatangani kunci kita |
+
+Catatan toolchain lama (clang-10) tetap di bawah ini untuk riwayat.
 
 **Linker: GNU ld, bukan LLD.** Build resmi Xiaomi adalah
 `clang version 10.0.7 for Android NDK, GNU ld (binutils-2.27) ... 2023`.
@@ -66,6 +98,17 @@ Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
 | `No rule to make target 'net/netfilter/xt_DSCP.o'` | Makefile menyebut `xt_DSCP.o`, file aslinya `xt_dscp.c` | `CONFIG_NETFILTER_XT_TARGET_DSCP` dimatikan |
 | `No rule to make target 'net/netfilter/xt_TCPMSS.o'` | hal yang sama: file-nya `xt_tcpmss.c` | `CONFIG_NETFILTER_XT_TARGET_TCPMSS` dimatikan |
 | HP berhenti di logo POCO, adb/fastboot tidak muncul | Image ditautkan `ld.lld-10` (Xiaomi memakai GNU ld) | build ulang dengan `LD=aarch64-linux-gnu-ld` |
+| HP tetap berhenti di logo setelah GNU ld dipakai | `CONFIG_EFI` dimatikan demi `llvm-strip -o` | build GCC 9.4 + EFI menyala (`scripts/kernel/build-parity.sh`) |
+
+### Tidak ada console di kernel ini
+
+`cmdline` di `boot.img` memang meminta
+`console=ttyMSM0,115200n8 earlycon=msm_geni_serial,0x4a90000`, tetapi config
+stok **mematikan** `CONFIG_SERIAL_MSM_GENI_CONSOLE` dan
+`CONFIG_SERIAL_MSM_GENI_EARLY_CONSOLE`. Artinya kernel ini tidak punya console
+sama sekali; satu-satunya kanal log adalah pstore/ramoops, dan itu terhapus
+oleh boot Android berikutnya. Karena itu diagnosis harus dilakukan tanpa log,
+dan initramfs debug yang menulis ke partisi `cache` tetap berguna.
 
 ## Flash
 
