@@ -65,10 +65,22 @@ class BootImage:
         off += align(self.recovery_dtbo_size, p)
         self.dtb = data[off:off + self.dtb_size]
         off += align(self.dtb_size, p)
-        # Sisa partisi: blok AVB (magic "AVB0" = vbmeta untuk boot), padding,
-        # lalu footer "AVBf" di ujung partisi. Bukan bagian dari boot image,
-        # tetapi harus disalin apa adanya supaya layout partisi identik.
-        self.tail = data[off:]
+        # Setelah DTB ada blok vbmeta AVB ("AVB0", big-endian, ukurannya ada di
+        # header: 256 + authentication + auxiliary) lalu padding nol dan footer
+        # 64 byte ("AVBf") di ujung partisi. Ketiganya bukan bagian boot image,
+        # tetapi harus dipertahankan supaya layout partisi identik.
+        self.vbmeta = b""
+        self.footer = b""
+        self.tail_zeros = True
+        avb = data.find(b"AVB0", off)
+        if avb >= 0 and avb <= off + p:
+            auth, aux = struct.unpack(">QQ", data[avb + 12:avb + 28])
+            vsize = 256 + auth + aux
+            self.vbmeta = data[avb:avb + vsize]
+            end = avb + vsize
+            self.footer = data[-64:] if data[-64:-60] == b"AVBf" else b""
+            stop = len(data) - len(self.footer)
+            self.tail_zeros = end <= stop and set(data[end:stop]) <= {0}
 
     # --- header ---
     def header_bytes(self, kernel_size=None, ramdisk_size=None,
@@ -121,12 +133,17 @@ class BootImage:
         for part in (kernel, ramdisk, self.second, self.recovery_dtbo, dtb):
             out += part
             out += bytes(align(len(part), p) - len(part))
-        out += self.tail
+        out += self.vbmeta
         if pad_to:
-            if len(out) > pad_to:
+            # Footer AVB wajib di 64 byte terakhir partisi, jadi padding ditaruh
+            # di antara vbmeta dan footer (bukan setelah footer).
+            limit = pad_to - len(self.footer)
+            if len(out) > limit:
                 raise SystemExit(
-                    f"hasil {len(out):,} byte melebihi ukuran partisi {pad_to:,}")
-            out += bytes(pad_to - len(out))
+                    f"hasil {len(out):,} byte melebihi ukuran partisi "
+                    f"{pad_to:,} (batas {limit:,})")
+            out += bytes(limit - len(out))
+        out += self.footer
         return bytes(out)
 
 
