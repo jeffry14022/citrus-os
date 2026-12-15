@@ -27,7 +27,10 @@ tar xzf "$TAR" -C "$STAGE/citrus/rootfs"
 if [ -f "$HOME/.citrus-wifi" ]; then
   WIFI_OUT="$STAGE/citrus/rootfs/etc/citrus/wifi.conf"
   mkdir -p "$(dirname "$WIFI_OUT")"
-  sed -n 's/^\(ssid\|psk\|ip\|gw\)=/&/p' "$HOME/.citrus-wifi" > "$WIFI_OUT"
+  # grep -E, bukan sed dengan alternasi "\|": BSD sed di macOS tidak mengenalnya
+  # dan hasilnya file kosong (pernah terjadi: wifi.conf 0 byte).
+  grep -E '^(ssid|psk|ip|gw)=' "$HOME/.citrus-wifi" > "$WIFI_OUT" || true
+  [ -s "$WIFI_OUT" ] || die "wifi.conf kosong padahal ~/.citrus-wifi ada"
   chmod 600 "$WIFI_OUT"
   printf '  wifi   : %s (dari ~/.citrus-wifi)\n' "$(sed -n 's/^ssid=//p' "$HOME/.citrus-wifi" | head -1)"
 else
