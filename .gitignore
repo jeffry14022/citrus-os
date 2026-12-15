@@ -1,0 +1,18 @@
+# Artefak build
+build/
+out/
+*.img
+*.tar.gz
+*.tar.xz
+*.zip
+
+# Rahasia / kredensial lokal
+.env
+admin-credentials*
+*.pem
+*.key
+
+# Log & sampah OS
+*.log
+.DS_Store
+__pycache__/

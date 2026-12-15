@@ -1,0 +1,11 @@
+#!/bin/sh
+# Tailscale di dalam chroot. Catatan: start.sh menambahkan default route ke
+# tabel "main" karena tailscaled menandai socket-nya dengan fwmark 0x80000,
+# dan di Android tabel itu tanpa default route.
+mkdir -p /var/lib/tailscale /run/tailscale
+exec 2>&1
+exec /opt/tailscale/tailscaled \
+  --state=/var/lib/tailscale/tailscaled.state \
+  --socket=/run/tailscale/tailscaled.sock \
+  --tun=tailscale0 \
+  --port=41641

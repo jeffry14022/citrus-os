@@ -1,0 +1,6 @@
+id=ubuntu-server
+name=Ubuntu 24.04 Server (chroot)
+version=v1.0
+versionCode=1
+author=OS-kit
+description=Menjalankan chroot Ubuntu 24.04 arm64 di /data/local/ubuntu dengan supervisi s6 dan sshd saat boot.

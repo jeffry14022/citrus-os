@@ -1,0 +1,5 @@
+# Ubuntu bootstrap rc — di-inject oleh magiskinit ke init.rc (lihat docs/07-bootstrap-root.md)
+# ${MAGISKTMP} diganti otomatis oleh magiskinit (di HP ini: /debug_ramdisk)
+# Bentuk baris sengaja sama dengan blok Magisk sendiri agar sintaks init.rc aman.
+on property:sys.boot_completed=1
+    exec u:r:magisk:s0 0 0 -- ${MAGISKTMP}/ubuntu-bootstrap.sh

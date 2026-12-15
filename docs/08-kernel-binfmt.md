@@ -1,0 +1,134 @@
+# 08 — Kernel kustom: `BINFMT_MISC` (prasyarat Wine / MT5)
+
+Kernel MIUI di Poco M3 ini **mematikan `CONFIG_BINFMT_MISC`**. Akibatnya kernel
+tidak bisa "menitipkan" eksekusi biner x86_64 ke `box64`, sehingga Wine tidak
+mampu membuat proses tambahan (`wineserver`, `services.exe`, installer MT5) —
+semuanya mati dengan `Exec format error`.
+
+Docker juga gagal, tapi **bukan karena ini**: Docker 29 butuh syscall 5.3
+(`pidfd_open`, `clone3`, mount API baru) yang tidak ada di 4.19. Menyalakan
+`BINFMT_MISC` tidak mengubah itu. Untuk Docker lihat catatan di bagian akhir.
+
+## Yang diubah
+
+| Item | Stok MIUI | Build ini |
+|---|---|---|
+| Sumber | Xiaomi bengal 4.19.157 | `javashin/android_kernel_xiaomi_bengal` (versi sama) |
+| `.config` | — | **disalin dari `/proc/config.gz` HP** |
+| `CONFIG_BINFMT_MISC` | tidak diset | `y` |
+| `CONFIG_USER_NS` | tidak diset | `y` |
+| `CONFIG_PID_NS` / `CONFIG_IPC_NS` / `CONFIG_SYSVIPC` | tidak diset | `y` |
+| `CONFIG_CGROUP_PIDS` / `CONFIG_CGROUP_DEVICE` | tidak diset | `y` |
+| `CONFIG_MODULE_SIG*` | `y` + `FORCE` | **dimatikan** (modul vendor bertanda tangan Xiaomi) |
+| `LOCALVERSION` | `-perf` + auto | dipaksa `-perf-g1a6087bc0325-dirty` |
+
+`LOCALVERSION` dipaksa supaya `vermagic` identik dengan modul vendor:
+
+```
+4.19.157-perf-g1a6087bc0325-dirty SMP preempt mod_unload modversions aarch64
+```
+
+Kalau string ini berbeda, `/vendor/lib/modules/*.ko` (Wi-Fi `qca_cld3_wlan`,
+audio, exfat, …) menolak dimuat.
+
+## Build
+
+```bash
+bash scripts/15-build-kernel.sh        # Docker + clang-10, hasil: build/kernel/Image
+```
+
+Build memakai image `citrus-kernel-builder` (Ubuntu 20.04 + clang-10 + cross
+gcc). GCC 9 gagal di tahap vDSO (`ld: bad -plugin-opt option`), clang tidak.
+
+## Flash
+
+```bash
+bash scripts/16-flash-kernel.sh              # pack + verifikasi + flash + reboot
+bash scripts/16-flash-kernel.sh --no-flash   # bikin image saja
+```
+
+Skrip memakai `build/stock/magisk_patched-bootstrap.img` sebagai dasar, mengganti
+**hanya** bagian `kernel`, lalu memverifikasi:
+
+- kernel di image = file lokal (sha1),
+- magic kernel `4d 5a` (ARM64 Image),
+- `dtb` tidak berubah,
+- ramdisk (Magisk + overlay bootstrap) tidak berubah.
+
+## Rollback
+
+```bash
+make flash-boot IMG=build/stock/magisk_patched-bootstrap.img   # balik ke kernel stok + Magisk + bootstrap
+make flash-boot IMG=build/stock/boot.img                       # 100% stok
+```
+
+Bootloader (fastboot) tidak tersentuh, jadi HP tetap bisa diperbaiki walau
+kernel gagal boot.
+
+## Setelah boot: handler box64
+
+`start.sh` melakukan dua hal otomatis:
+
+```sh
+mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+printf ':box64:M::\x7fELF\x02\x01\x01\x00...\x02\x00\x3e\x00:...:/usr/bin/box64:P' \
+  > /proc/sys/fs/binfmt_misc/register
+```
+
+Cek:
+
+```bash
+adb shell '/debug_ramdisk/su -c "cat /proc/sys/fs/binfmt_misc/box64"'
+# enabled
+# interpreter /usr/bin/box64
+```
+
+## Docker: jalur yang realistis
+
+Docker modern (20.10, 29.x) **tidak bisa** di kernel 4.19. Buktinya dari HP ini:
+
+```
+level=error msg="failed to ensure the kernel supports pidfd"
+failed to start daemon: failed to dial containerd.sock: unknown service
+containerd.services.namespaces.v1.Namespaces: not implemented
+```
+
+Itu bukan soal versi Docker, tapi systcall 5.3+ yang tidak ada di 4.19
+(`pidfd_open`, `clone3`, mount API baru). Yang **tidak** butuh pidfd adalah
+`crun` (runtime Podman), dan Podman sudah terbukti sampai tahap:
+
+- image `alpine:3.20` berhasil ditarik,
+- cgroup v1 terdeteksi,
+- tinggal satu hambatan: `crun: clone: Invalid argument` karena MIUI
+  mematikan `CONFIG_PID_NS` / `CONFIG_IPC_NS`.
+
+Karena itu build ini menyalakan `PID_NS`, `IPC_NS`, `SYSVIPC`, dan
+`CGROUP_PIDS` — semuanya dibutuhkan container, tidak dibutuhkan Wine.
+
+Setelah kernel baru terpasang:
+
+```bash
+make containers     # podman + crun + shim `docker`
+```
+
+Skrip itu memasang `podman`, `crun`, dan membuat `/usr/local/bin/docker` yang
+menjalankan Podman di dalam private mount namespace dengan tampilan cgroup v1
+(dari `/dev/cpuctl`, `/dev/memcg`, `/dev/blkio`, `/dev/cpuset`). Contoh:
+
+```bash
+docker run --rm --network host alpine uname -m     # aarch64
+```
+
+Batasan yang tetap ada:
+
+| Hal | Status |
+|---|---|
+| `--network host` | **didukung** (paling aman di Android) |
+| bridge network + iptables | tidak, netfilter Android tidak kompatibel |
+| `docker compose` | bisa, pakai `podman-compose` |
+| Docker API socket | bisa, `podman system service` (belum diuji) |
+| image amd64 | butuh box64/binfmt, jalankan `--platform linux/amd64` |
+
+Jadi: **MT5 butuh `BINFMT_MISC`; container butuh namespace + cgroup. Satu kernel
+kustom memenuhi keduanya.**
+
