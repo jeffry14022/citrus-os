@@ -76,14 +76,14 @@ docker run --rm --platform linux/arm64 \
 set -e
 apt-get update -qq >/dev/null
 apt-get install -y -qq busybox-static cpio >/dev/null
-rm -rf /ir && mkdir -p /ir/bin
+rm -rf /ir && mkdir -p /ir/bin /ir/sbin /ir/proc /ir/sys /ir/dev /ir/tmp /ir/run /ir/mnt /ir/newroot
 cp /src/init /ir/init
 cp /bin/busybox /ir/bin/busybox
 /ir/bin/busybox --install -s /ir/bin
 chmod +x /ir/init /ir/bin/busybox
 cd /ir && find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
 '
-printf '  initramfs: %s\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"
+printf '  initramfs: %s (dengan /proc /sys /dev /tmp)\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"
 
 step "Repack boot.img (kernel + initramfs debug)"
 adb shell "rm -rf $WORK; mkdir -p $WORK"

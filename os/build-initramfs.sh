@@ -39,7 +39,7 @@ docker run --rm --platform linux/arm64 \
 set -e
 apt-get update -qq >/dev/null
 apt-get install -y -qq busybox-static cpio >/dev/null
-rm -rf /ir && mkdir -p /ir/bin /ir/sbin
+rm -rf /ir && mkdir -p /ir/bin /ir/sbin /ir/proc /ir/sys /ir/dev /ir/tmp /ir/run /ir/mnt /ir/newroot
 cp /src/init /ir/init
 cp /bin/busybox /ir/bin/busybox
 # Pasang SEMUA applet busybox sebagai symlink: init memakai basename, dirname,
