@@ -39,9 +39,10 @@ apt-get install -y -qq busybox-static cpio >/dev/null
 rm -rf /ir && mkdir -p /ir/bin /ir/sbin
 cp /src/init /ir/init
 cp /bin/busybox /ir/bin/busybox
-for a in sh mount umount sleep modprobe switch_root mkdir cat sed ls echo dmesg grep head tail reboot; do
-  ln -sf busybox /ir/bin/$a
-done
+# Pasang SEMUA applet busybox sebagai symlink: init memakai basename, dirname,
+# sed, mount (--bind/--move), switch_root, sleep, dsb. Daftar manual pernah
+# ketinggalan applet dan init gagal di tengah jalan.
+/ir/bin/busybox --install -s /ir/bin
 chmod +x /ir/init /ir/bin/busybox
 cd /ir && find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
 ls -l /out/initramfs.cpio

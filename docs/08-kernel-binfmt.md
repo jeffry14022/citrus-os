@@ -40,6 +40,22 @@ bash scripts/15-build-kernel.sh        # Docker + clang-10, hasil: build/kernel/
 Build memakai image `citrus-kernel-builder` (Ubuntu 20.04 + clang-10 + cross
 gcc). GCC 9 gagal di tahap vDSO (`ld: bad -plugin-opt option`), clang tidak.
 
+### Cacat yang harus ditambal di tree vendor
+
+Tree `javashin/android_kernel_xiaomi_bengal` tidak bisa dikompilasi apa adanya.
+Skrip build menambal empat hal; semuanya tercatat supaya bisa diaudit:
+
+| Gejala | Sebab | Tambalan |
+|---|---|---|
+| `ld: bad -plugin-opt option` | GCC 9 + flag LTO untuk vDSO | kompilasi dengan clang-10 seperti Xiaomi |
+| `#if CONFIG_LITTLE_CPU_MASK` gagal | nilai config kosong hasil tangkapan `/proc/config.gz` | dipaksa `0` (= semua CPU) |
+| `boost_write_wrapper` undeclared | `STUNE_ASSIST` mati padahal `ANDROID=y` | dinyalakan |
+| `fs/exfat/xattr.c` signature mismatch | API exfat di tree ini beda generasi | `EXFAT_FS` dimatikan (kita pakai ext4) |
+| `wcd-mbhc-v2.c`: `accdet_data` undeclared | guard vendor `#if !LIME \|\| !CITRUS` salah logika | diganti `#if LIME \|\| CITRUS` |
+| `llvm-strip-10: unknown argument '-o'` | Makefile EFI stub minta flag strip versi baru | `CONFIG_EFI`/`EFI_STUB` dimatikan (Android tidak boot via EFI) |
+| `cam_trace.h: 'cam_req_mgr_core.h' not found` | `cam_req_mgr/Makefile` lupa `-I` ke direktorinya sendiri | baris `-I .../cam_req_mgr` ditambahkan |
+| `No rule to make target 'net/netfilter/xt_DSCP.o'` | Makefile menyebut `xt_DSCP.o`, file aslinya `xt_dscp.c` | `CONFIG_NETFILTER_XT_TARGET_DSCP` dimatikan |
+
 ## Flash
 
 ```bash

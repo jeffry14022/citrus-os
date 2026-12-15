@@ -29,11 +29,17 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 || \
 mkdir -p "$OUT" "$BUILD_DIR/kernel"
 [ -f "$OUT/.config" ] || cp "$CFG" "$OUT/.config"
 
-# Patch source: guard deinit di audio Xiaomi salah logika (butuh LIME atau CITRUS,
-# bukan "!LIME || !CITRUS"), dan llvm-strip-10 tidak kenal '-o' di EFI stub
-# (EFI dimatikan lewat config). Lihat docs/08.
+# Patch source (tiga cacat di tree vendor Xiaomi, lihat docs/08):
+#  1. guard deinit audio salah logika ("!LIME || !CITRUS" -> "LIME || CITRUS")
+#  2. cam_req_mgr/Makefile lupa -I ke direktori sendiri, padahal
+#     cam_utils/cam_trace.h meng-include "cam_req_mgr_core.h"
+#  3. EFI stub butuh llvm-strip baru -> EFI dimatikan lewat config
 sed -i.bak 's/#if !defined(CONFIG_MACH_XIAOMI_LIME) || !defined(CONFIG_MACH_POCO_CITRUS)/#if defined(CONFIG_MACH_XIAOMI_LIME) || defined(CONFIG_MACH_POCO_CITRUS)/' \
   "$KSRC/techpack/audio/asoc/codecs/wcd-mbhc-v2.c" 2>/dev/null || true
+
+CAM_MK="$KSRC/techpack/camera/drivers/cam_req_mgr/Makefile"
+grep -q 'drivers/cam_req_mgr$' "$CAM_MK" 2>/dev/null || \
+  sed -i.bak 's|^ccflags-y += -I$(srctree)/techpack/camera/drivers/cam_utils$|&\nccflags-y += -I$(srctree)/techpack/camera/drivers/cam_req_mgr|' "$CAM_MK" 2>/dev/null || true
 
 step "Kompilasi kernel (clang-10)"
 docker run --rm -v "$KSRC":/kernel -v "$OUT":/out -w /kernel "$IMAGE" bash -c "
@@ -42,7 +48,8 @@ export PATH=/usr/lib/llvm-10/bin:\$PATH
 scripts/config --file /out/.config \
   -e BINFMT_MISC -e USER_NS -e PID_NS -e IPC_NS -e SYSVIPC -e STUNE_ASSIST \
   -e CGROUP_PIDS -e CGROUP_DEVICE -e CGROUP_FREEZER -e MEMCG \
-  -d EXFAT_FS -d EFI -d EFI_STUB --set-val LITTLE_CPU_MASK 0 --set-val BIG_CPU_MASK 0 \
+  -d EXFAT_FS -d EFI -d EFI_STUB -d NETFILTER_XT_TARGET_DSCP \
+  --set-val LITTLE_CPU_MASK 0 --set-val BIG_CPU_MASK 0 \
   -d MODULE_SIG -d MODULE_SIG_FORCE -d MODULE_SIG_ALL \
   -d LOCALVERSION_AUTO -d LTO_CLANG \
   --set-str LOCALVERSION '-perf-g1a6087bc0325-dirty'

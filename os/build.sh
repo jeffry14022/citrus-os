@@ -46,6 +46,8 @@ echo 'debootstrap selesai'
 
 step "Salin overlay"
 docker cp "$ROOT/overlay/." "$IMG:/rootfs/"
+# Git tidak menyimpan bit executable secara andal antar-platform: normalisasi.
+docker exec "$IMG" bash -c 'chmod 755 /rootfs/sbin/init; chmod 755 /rootfs/etc/s6/services/*/run; chmod 755 /rootfs/etc/s6/services/*/finish 2>/dev/null; true'
 # Kunci SSH (authorized_keys root)
 docker exec "$IMG" mkdir -p /rootfs/root/.ssh
 docker cp "$SSH_PUBKEY" "$IMG:/rootfs/root/.ssh/authorized_keys"

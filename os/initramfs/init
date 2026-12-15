@@ -60,6 +60,8 @@ MODEM=$(part modem || true)
 # --- 5. userdata -> rootfs ---------------------------------------------------
 # Keputusan proyek: internal, bukan SD card (SD lambat & mudah korup untuk
 # container). Butuh userdata tidak terenkripsi: fastboot -w sebelum flash.
+# Modul vendor (qca_cld3_wlan) TIDAK dimuat di sini: firmware baru tersedia
+# setelah rootfs aktif, jadi pemuatan diserahkan ke service s6 "wifi".
 mount -t f2fs -o rw "$USERDATA" /mnt 2>/dev/null || \
   mount -t ext4 -o rw "$USERDATA" /mnt || die "gagal mount userdata (pernah di-fastboot -w?)"
 
@@ -67,22 +69,24 @@ ROOT=/mnt/citrus/rootfs
 [ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
 log "rootfs ditemukan: $ROOT"
 
-# Modul vendor ada di dalam rootfs (/lib/modules/vendor) supaya tidak bergantung
-# pada partisi vendor yang logical.
-if [ -d "$ROOT/lib/modules/vendor" ]; then
-  MODS=$(cat "$ROOT/lib/modules/vendor/modules.load" 2>/dev/null)
-  [ -n "$MODS" ] && $BB modprobe -a -d "$ROOT/lib/modules/vendor" $MODS 2>/dev/null
-  log "modul vendor dimuat"
-fi
-
 # --- 6. switch_root ----------------------------------------------------------
+# Jangan pakai mount --move: busybox switch_root hanya meng-overmount "/",
+# mount anak (/dev, /proc, /sys) harus sudah ada DI DALAM /newroot supaya ikut
+# terbawa saat mount root dipindah.
 mount --bind "$ROOT" /newroot
-mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run /newroot/vendor/firmware_mnt /newroot/persist
-mount --move /dev     /newroot/dev
-mount --move /proc    /newroot/proc
-mount --move /sys     /newroot/sys
-mount --move /run     /newroot/run
-[ -n "$PERSIST" ] && mount --move /persist /newroot/persist
+
+mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run \
+         /newroot/dev/pts /newroot/dev/shm \
+         /newroot/vendor/firmware_mnt /newroot/persist
+
+mount -t devtmpfs devtmpfs /newroot/dev 2>/dev/null || mount -t tmpfs tmpfs /newroot/dev
+mount -t devpts   devpts   /newroot/dev/pts
+mount -t tmpfs -o size=256m tmpfs /newroot/dev/shm
+mount -t proc     proc     /newroot/proc
+mount -t sysfs    sysfs    /newroot/sys
+mount -t tmpfs    tmpfs    /newroot/run
+
+[ -n "$PERSIST" ] && { mount --bind /persist /newroot/persist || log "persist tidak terbawa"; }
 # Firmware modem (partisi vfat) untuk keperluan nanti (sinyal).
 mount --bind /vendor/firmware_mnt /newroot/vendor/firmware_mnt 2>/dev/null || true
 

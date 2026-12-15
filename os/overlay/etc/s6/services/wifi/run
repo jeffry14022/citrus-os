@@ -22,8 +22,29 @@ IPADDR=$(sed -n 's/^ip=//p' "$CONF" | head -1)
 GW=$(sed -n 's/^gw=//p' "$CONF" | head -1)
 [ -n "$SSID" ] || { echo "wifi: ssid kosong"; sleep 60; exit 0; }
 
+# --- driver Wi-Fi ------------------------------------------------------------
+# Partisi "vendor" di Android itu logical (dm-3), tidak bisa di-mount di sini.
+# Modul + firmware sudah dibawa ke rootfs, jadi cukup ditautkan ke path yang
+# dicari driver (request_firmware /vendor/firmware/...) lalu di-insmod.
+mkdir -p /vendor
+[ -e /vendor/firmware ] || ln -sfn /lib/firmware /vendor/firmware
+
+if [ ! -d /sys/class/net/wlan0 ]; then
+  KO=/lib/modules/vendor/qca_cld3_wlan.ko
+  if [ -f "$KO" ]; then
+    echo "wifi: memuat $KO"
+    insmod "$KO" 2>&1 || true
+  else
+    echo "wifi: $KO tidak ada (jalankan make os-vendor saat Android hidup)"
+  fi
+  n=0
+  while [ $n -lt 20 ] && [ ! -d /sys/class/net/wlan0 ]; do sleep 1; n=$((n + 1)); done
+fi
+[ -d /sys/class/net/wlan0 ] || echo "wifi: wlan0 belum muncul, coba tetap lanjut"
+
 mkdir -p "$RUN"
 rfkill unblock wlan 2>/dev/null || true
+ip link set wlan0 up 2>/dev/null || true
 sleep 2
 
 WPA_CONF=$RUN/wpa.conf

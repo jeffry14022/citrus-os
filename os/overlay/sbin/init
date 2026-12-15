@@ -19,6 +19,21 @@ fi
 
 # --- identitas ---------------------------------------------------------------
 hostname citrusos 2>/dev/null || true
+[ -s /etc/machine-id ] || cat /proc/sys/kernel/random/uuid > /etc/machine-id 2>/dev/null || true
+
+# --- first boot: besarkan rootfs ke seluruh partisi --------------------------
+# Image userdata di-flash dengan ukuran minimal (mis. 5 GB) padahal partisi
+# 47 GB. resize2fs butuh fs dalam keadaan bersih -> e2fsck dulu.
+if [ ! -f /var/lib/citrus/resized ]; then
+  echo "citrus: memperbesar rootfs (sekali saja)"
+  SRC=$(findmnt -n -o SOURCE / 2>/dev/null)
+  if [ -n "$SRC" ] && [ -b "$SRC" ]; then
+    e2fsck -f -p "$SRC" >/dev/null 2>&1 || true
+    resize2fs "$SRC" >/dev/null 2>&1 && echo "citrus: rootfs diperbesar" || echo "citrus: resize2fs gagal"
+    mkdir -p /var/lib/citrus
+    touch /var/lib/citrus/resized
+  fi
+fi
 
 # --- s6 sebagai supervisor ---------------------------------------------------
 mkdir -p /var/log/s6 /run
