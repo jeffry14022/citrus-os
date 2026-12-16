@@ -9,7 +9,35 @@
 export PATH=/bin:/sbin
 BB=/bin/busybox
 log() { echo "citrus: $*" > /dev/kmsg 2>/dev/null; }
-die() { log "GAGAL: $*"; exec $BB sh; }
+
+# Jejak boot ke ekor partisi `cache` (di luar filesystem, tahan reboot).
+# Kenapa: kernel ini tidak punya console, jadi kalau init gagal kita tidak
+# melihat apa pun. Dengan jejak ini, setelah HP dibootingkan ke Android lagi,
+# `bash scripts/21-read-boot-dump.sh` bisa menunjukkan sampai mana init jalan.
+jejak() {
+  _dir=""
+  for _u in /sys/class/block/*/uevent; do
+    [ -r "$_u" ] || continue
+    [ "$(sed -n 's/^PARTNAME=//p' "$_u")" = cache ] || continue
+    _dir=$(dirname "$_u"); break
+  done
+  [ -n "$_dir" ] || return 0
+  _mm=$(cat "$_dir/dev" 2>/dev/null) || return 0
+  _sz=$(cat "$_dir/size" 2>/dev/null) || return 0
+  _off=$(( _sz * 512 - 2097152 ))
+  [ "$_off" -gt 0 ] || return 0
+  { echo "=== CITRUS-BOOT $(date '+%F %T') ==="
+    echo "uptime: $(cat /proc/uptime 2>/dev/null)"
+    echo "tahap : $*"
+    $BB dmesg 2>/dev/null | $BB tail -c 1000000
+  } > /tmp/jejak.txt 2>/dev/null
+  rm -f /dev/jejak
+  $BB mknod /dev/jejak b "${_mm%%:*}" "${_mm##*:}" 2>/dev/null || return 0
+  $BB dd if=/tmp/jejak.txt of=/dev/jejak bs=4096 seek=$((_off / 4096)) conv=notrunc 2>/dev/null
+  $BB sync
+}
+
+die() { log "GAGAL: $*"; jejak "GAGAL: $*"; exec $BB sh; }
 
 # --- 1. filesystem dasar -----------------------------------------------------
 mount -t proc  proc  /proc
@@ -119,4 +147,5 @@ if [ -d /sys/fs/selinux ]; then
 fi
 
 log "switch_root ke Citrus OS"
+jejak "switch_root ke Citrus OS"
 exec $BB switch_root /newroot /sbin/init

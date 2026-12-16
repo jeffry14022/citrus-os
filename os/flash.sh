@@ -10,8 +10,8 @@
 set -euo pipefail
 source "$(cd "$(dirname "$0")/.." && pwd)/scripts/lib.sh"
 
-BOOT_IMG="$BUILD_DIR/os/boot-citrusos.img"
-DATA_IMG="$BUILD_DIR/os/userdata-citrus.img"
+BOOT_IMG="${BOOT_IMG:-$BUILD_DIR/os/boot-citrusos.img}"
+DATA_IMG="${DATA_IMG:-$BUILD_DIR/os/userdata-citrus.img}"
 
 DO_BOOT=1
 DO_DATA=1

@@ -15,7 +15,7 @@ source "$(cd "$(dirname "$0")/.." && pwd)/scripts/lib.sh"
 
 IMAGE="${IMAGE:-$BUILD_DIR/kernel/Image}"
 BASE_IMG="${BASE_IMG:-$BUILD_DIR/stock/magisk_patched-bootstrap.img}"
-OUT_IMG="$BUILD_DIR/os/boot-citrusos.img"
+OUT_IMG="${OUT_IMG:-$BUILD_DIR/os/boot-citrusos.img}"
 IR="$BUILD_DIR/os/initramfs"
 
 FLASH=0

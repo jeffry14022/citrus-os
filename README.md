@@ -160,6 +160,7 @@ while doing the work). Start with:
 - `docs/02-root-magisk.md` — root without opening the Magisk app
 - `docs/07-bootstrap-root.md` — automatic root via ramdisk overlay
 - `docs/08-kernel-binfmt.md` — custom kernel: namespaces, `BINFMT_MISC`, container path
+- `docs/09-boot-uji.md` — testing a kernel with no console: boot traces, DTB sources, and the fastboot false positive
 - `docs/06-rollback.md` — back to clean MIUI
 
 ## License
