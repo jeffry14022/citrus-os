@@ -20,12 +20,14 @@
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 
-KERNEL=""; BASE=""; OUT=""
+KERNEL=""; BASE=""; OUT=""; CMDLINE=""; DTB=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --kernel) KERNEL="$2"; shift 2 ;;
     --base)   BASE="$2"; shift 2 ;;
     --out)    OUT="$2"; shift 2 ;;
+    --cmdline) CMDLINE="$2"; shift 2 ;;
+    --dtb)    DTB="$2"; shift 2 ;;
     *) die "argumen tidak dikenal: $1" ;;
   esac
 done
@@ -76,6 +78,18 @@ rm -rf "$IR/root" && mkdir -p "$IR/root"/{bin,sbin,proc,sys,dev,tmp,run}
 cp "$ROOT/os/harvest/init" "$IR/root/init"
 cp "$BB" "$IR/root/bin/busybox"
 chmod +x "$IR/root/init" "$IR/root/bin/busybox"
+
+# reboot2bootloader: syscall reboot(RESTART2,"bootloader"). BCB di `misc`
+# tidak dipakai ABL Xiaomi ini, jadi ini satu-satunya cara balik ke fastboot
+# tanpa menekan tombol.
+docker cp "$ROOT/os/harvest/reboot2bootloader.c" kbuilder:/tmp/r2b.c >/dev/null 2>&1 \
+  || die "container kbuilder tidak bisa dipakai untuk compile (docker start kbuilder)"
+docker exec kbuilder aarch64-linux-gnu-gcc -static -O2 -o /tmp/r2b /tmp/r2b.c \
+  || die "gagal compile reboot2bootloader"
+docker cp kbuilder:/tmp/r2b "$IR/root/bin/reboot2bootloader" >/dev/null
+chmod +x "$IR/root/bin/reboot2bootloader"
+printf '  reboot2bootloader: %s byte\n' "$(stat -f%z "$IR/root/bin/reboot2bootloader" 2>/dev/null || stat -c%s "$IR/root/bin/reboot2bootloader")"
+
 # Symlink applet dibuat di host (tidak bisa menjalankan busybox arm64 di macOS).
 for a in sh mount umount mkdir mknod chmod chown cat sed dirname dd wc sync sleep \
          reboot poweroff halt printf echo ls rm find grep tr cut head tail uname \
@@ -86,6 +100,9 @@ done
 printf '  initramfs: %s\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"
 
 step "Rakit boot.img"
+EXTRA=()
+[ -n "$CMDLINE" ] && EXTRA=(--add-cmdline "$CMDLINE")
+[ -n "$DTB" ] && EXTRA+=(--dtb "$DTB")
 python3 "$ROOT/scripts/kernel/repack-boot.py" --base "$BASE" \
-  --kernel "$RAW" --ramdisk "$IR/initramfs.cpio" --out "$OUT"
+  --kernel "$RAW" --ramdisk "$IR/initramfs.cpio" ${EXTRA[@]+"${EXTRA[@]}"} --out "$OUT"
 c_green "Siap: $OUT"

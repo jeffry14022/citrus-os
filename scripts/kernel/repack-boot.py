@@ -117,7 +117,11 @@ class BootImage:
         h.update(self.header_bytes(
             len(kernel), len(ramdisk), len(second), len(recovery_dtbo),
             len(dtb), bytes(32)))
-        return h.digest()
+        # Field `id` di header berukuran 32 byte; mkbootimg mengisi SHA1 (20
+        # byte) lalu 12 byte nol. Tanpa padding ini header menjadi 12 byte
+        # lebih pendek dan SEMUA field setelahnya bergeser -> bootloader
+        # menolak image (gejala: balik ke fastboot dalam ~6 detik).
+        return h.digest() + bytes(12)
 
     def build(self, kernel, ramdisk=None, dtb=None, pad_to=None, ident=None):
         ramdisk = self.ramdisk if ramdisk is None else ramdisk
@@ -152,6 +156,7 @@ def main():
     ap.add_argument("--base", required=True, help="boot.img dasar (AVB netral)")
     ap.add_argument("--kernel", help="Image mentah pengganti (akan digzip)")
     ap.add_argument("--ramdisk", help="ramdisk pengganti (cpio newc; digzip otomatis)")
+    ap.add_argument("--dtb", help="DTB/DTBO yang ditempel ke boot.img (dtb_size>0)")
     ap.add_argument("--no-gzip", action="store_true", help="simpan kernel mentah")
     ap.add_argument("--add-cmdline", metavar="TEKS",
                     help="tambahkan parameter ke cmdline (mis. 'panic=5 oops=panic')")
@@ -204,7 +209,17 @@ def main():
         else:
             print(f"  ramdisk: {len(rd):,} byte (apa adanya)")
 
-    out = img.build(kern, ramdisk=rd, pad_to=len(data), ident=img.id)
+    dtb = None
+    if a.dtb:
+        dtb = open(a.dtb, "rb").read()
+        if dtb[:4] != b"\xd0\x0d\xfe\xed":
+            raise SystemExit("bukan DTB (magic d00dfeed tidak ada)")
+        if len(dtb) % 8:
+            dtb += bytes(8 - len(dtb) % 8)
+        print(f"  dtb    : {len(dtb):,} byte ({a.dtb})")
+
+    out = img.build(kern, ramdisk=rd, dtb=dtb, pad_to=len(data),
+                    ident=(img.id if dtb is None else None))
     if a.add_cmdline:
         # cmdline ada di offset 64 (512 byte). Tambahan harus muat.
         old = out[64:576].split(b"\x00", 1)[0]

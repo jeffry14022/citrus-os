@@ -101,20 +101,38 @@ say "disimpan ke: ${SAVED:-TIDAK ADA}"
 $BB sync
 
 # --- 3. minta bootloader masuk fastboot ------------------------------------
-# BCB: struct bootloader_message, `command` di offset 0 (32 byte). Nilai yang
-# dipakai `adb reboot bootloader` adalah "bootonce-bootloader". Sisa 2 KiB
-# di-nol-kan supaya perintah lama tidak ikut terbaca.
+# BCB di partisi `misc` TERBUKTI tidak dipakai ABL Xiaomi ini (hasilnya
+# bootloop). Yang dipakai `adb reboot bootloader` adalah syscall
+# reboot(RESTART2, "bootloader"); itu yang dilakukan /bin/reboot2bootloader.
 if d=$(sysdir_for misc); then
   $BB dd if=/dev/zero of=/tmp/bcb.bin bs=2048 count=1 2>/dev/null
   $BB printf 'bootonce-bootloader' | $BB dd of=/tmp/bcb.bin bs=1 conv=notrunc 2>/dev/null
-  tulis_awal "$d" /tmp/bcb.bin && say "BCB ditulis"
+  tulis_awal "$d" /tmp/bcb.bin && say "BCB ditulis (tidak diandalkan)"
 fi
 $BB sync
 
-# --- 4. reboot -------------------------------------------------------------
+# --- 4. reboot ke fastboot -------------------------------------------------
+# Jejak waktu: kalau host melihat HP kembali ke fastboot dalam ~6 detik, itu
+# mencurigakan cepat untuk satu boot penuh. Dengan `citrus.harvest_sleep=N`
+# di cmdline, init menunggu N detik dulu; host yang mengukur ~N detik
+# membuktikan init ini BENAR-BENAR berjalan (bukan ABL yang menolak boot).
+SLP=0
+for t in $(cat /proc/cmdline 2>/dev/null); do
+  case "$t" in citrus.harvest_sleep=*) SLP=${t#*=} ;; esac
+done
+case "$SLP" in ''|*[!0-9]*) SLP=0 ;; esac
+if [ "$SLP" -gt 0 ]; then
+  say "tidur ${SLP}s untuk verifikasi waktu"
+  $BB sleep "$SLP"
+fi
+say "uptime sebelum reboot: $(cat /proc/uptime 2>/dev/null)"
 say "reboot ke fastboot"
+$BB sleep 1
+if [ -x /bin/reboot2bootloader ]; then
+  say "pakai reboot2bootloader"
+  /bin/reboot2bootloader bootloader
+fi
+say "fallback reboot"
 $BB sleep 2
-echo b > /proc/sysrq-trigger 2>/dev/null
-$BB sleep 5
 $BB reboot -f 2>/dev/null
 while :; do $BB sleep 3600; done
