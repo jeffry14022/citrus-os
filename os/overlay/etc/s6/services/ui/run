@@ -1,0 +1,15 @@
+#!/bin/sh
+# Layar awal Citrus OS (lihat os/ui/citrus-ui.c).
+#
+# Framebuffer baru ada setelah driver grafis termuat. Di HP driver itu menyatu
+# di kernel; di QEMU dimuat oleh /vmpre. Beri waktu sebentar, lalu gambar.
+# `--wait 600` membuat s6 tidak me-restart cepat kalau tidak ada framebuffer:
+# program tidur 10 menit dulu, jadi log tetap bersih.
+i=0
+while [ "$i" -lt 30 ]; do
+  [ -e /dev/fb0 ] || [ -e /dev/graphics/fb0 ] && break
+  sleep 1
+  i=$((i + 1))
+done
+
+exec /usr/local/bin/citrus-ui --wait 600

@@ -32,7 +32,7 @@ if [ -f "$HOME/.citrus-wifi" ]; then
   grep -E '^(ssid|psk|ip|gw)=' "$HOME/.citrus-wifi" > "$WIFI_OUT" || true
   [ -s "$WIFI_OUT" ] || die "wifi.conf kosong padahal ~/.citrus-wifi ada"
   chmod 600 "$WIFI_OUT"
-  printf '  wifi   : %s (dari ~/.citrus-wifi)\n' "$(sed -n 's/^ssid=//p' "$HOME/.citrus-wifi" | head -1)"
+  printf '  wifi   : terpasang dari ~/.citrus-wifi\n'
 else
   printf '  wifi   : PERINGATAN, ~/.citrus-wifi tidak ada\n'
 fi

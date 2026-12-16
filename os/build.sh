@@ -77,6 +77,22 @@ docker exec "$IMG" mkdir -p /rootfs/root/.ssh
 docker cp "$SSH_PUBKEY" "$IMG:/rootfs/root/.ssh/authorized_keys"
 docker exec "$IMG" chmod 700 /rootfs/root/.ssh /rootfs/root/.ssh/authorized_keys
 
+step "Bangun layar awal (citrus-ui)"
+# gcc hanya dipasang di container builder, tidak masuk rootfs. Rootfs memakai
+# libc statis supaya program jalan tanpa pustaka tambahan.
+docker cp "$ROOT/ui/citrus-ui.c" "$IMG:/tmp/citrus-ui.c"
+docker exec "$IMG" bash -c '
+set -e
+if ! command -v gcc >/dev/null 2>&1; then
+  apt-get install -y -qq --no-install-recommends gcc libc6-dev >/dev/null
+fi
+mkdir -p /rootfs/usr/local/bin
+gcc -O2 -static -s -o /rootfs/usr/local/bin/citrus-ui /tmp/citrus-ui.c
+rm -f /tmp/citrus-ui.c
+chmod 755 /rootfs/usr/local/bin/citrus-ui
+'
+docker exec "$IMG" sh -c 'ls -l /rootfs/usr/local/bin/citrus-ui'
+
 step "Konfigurasi paket di dalam rootfs"
 docker exec "$IMG" bash -c "
 set -e
@@ -144,7 +160,8 @@ if [ -n "$WIFI_SSID" ]; then
   docker cp "$BUILD/wifi.conf" "$IMG:/rootfs/etc/citrus/wifi.conf"
   docker exec "$IMG" chmod 600 /rootfs/etc/citrus/wifi.conf
   rm -f "$BUILD/wifi.conf"
-  echo "Wi-Fi terpasang: $WIFI_SSID${IP_LINE:+ (statis $IP_LINE)}"
+  # Jangan cetak SSID: riwayat terminal dan log build bisa ikut tersimpan.
+  echo "Wi-Fi terpasang dari ~/.citrus-wifi${IP_LINE:+ (statis)}"
 else
   echo "PERINGATAN: Wi-Fi belum diisi. Buat ~/.citrus-wifi atau set WIFI_SSID/WIFI_PASS."
   echo "Tanpa Wi-Fi, Citrus OS tidak bisa diakses lewat jaringan."
@@ -162,11 +179,15 @@ grep -E " /rootfs/(proc|sys|dev)" /proc/mounts && { echo "  mount masih ada, umo
 
 step "Pack rootfs"
 docker exec "$IMG" bash -c 'rm -f /tmp/rootfs.tar.gz'
-docker exec "$IMG" tar -C /rootfs --exclude=./proc/* --exclude=./sys/* --exclude=./dev/* \
+docker exec "$IMG" tar -C /rootfs --exclude='./proc/*' --exclude='./sys/*' --exclude='./dev/*' \
   -czf /tmp/rootfs.tar.gz .
 docker cp "$IMG:/tmp/rootfs.tar.gz" "$OUT"
+# Container builder TIDAK dihapus: rootfs hasil debootstrap di dalamnya dipakai
+# ulang (build berikutnya melewati debootstrap dan hanya mengulang overlay +
+# paket, jauh lebih cepat). Hentikan saja supaya tidak makan CPU.
+# Untuk mulai dari nol: bash os/build.sh --fresh
 docker exec "$IMG" rm -f /tmp/rootfs.tar.gz
-docker rm -f "$IMG" >/dev/null
+docker stop "$IMG" >/dev/null 2>&1 || true
 
 printf '\n  rootfs : %s (%s)\n' "$OUT" "$(du -h "$OUT" | cut -f1)"
 printf '  isi    : %s file\n' "$(tar tzf "$OUT" | wc -l | tr -d ' ')"

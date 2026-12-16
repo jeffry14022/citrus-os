@@ -3,14 +3,18 @@
 # pernah masuk ke image yang di-flash ke HP.
 #
 # Tugasnya: setelah s6 dan service lain hidup, cetak keadaan sistem ke console
-# serial (yang bisa dibaca host), uji container, lalu matikan VM. Dengan begitu
-# satu kali `bash scripts/28-vm-os.sh` menjawab: initramfs jalan? rootfs
-# ter-mount? s6 hidup? sshd listen? podman bisa menarik & menjalankan image?
+# serial (yang bisa dibaca host), uji layar + container, lalu matikan VM.
+# Dengan begitu satu kali `bash scripts/28-vm-os.sh` menjawab: initramfs jalan?
+# rootfs ter-mount? s6 hidup? sshd listen? layar tergambar? podman bisa
+# menjalankan image?
 exec 2>&1
 
 echo
 echo "########## CITRUS-VM-MULAI ##########"
-sleep 8
+
+# Beri waktu service lain (wifi gagal dengan sopan di VM, vmnet ambil DHCP,
+# ui menggambar layar pertama) sebelum kita melapor.
+sleep 20
 
 echo "uname   : $(uname -sr)"
 echo "hostname: $(cat /etc/hostname 2>/dev/null)"
@@ -19,7 +23,9 @@ echo "rootfs  : $(findmnt -n -o SOURCE,FSTYPE / 2>/dev/null)"
 echo "services: $(ls /etc/s6/services 2>/dev/null | tr '\n' ' ')"
 echo "docker  : $(docker --version 2>&1 | head -1)"
 echo "podman  : $(podman --version 2>&1 | head -1)"
+echo "storage : $(podman info --format '{{.Store.GraphDriverName}}' 2>&1 | head -1)"
 echo "net     : $(ip -4 -o addr show 2>/dev/null | awk '{print $2"="$4}' | tr '\n' ' ')"
+echo "fb      : $(ls /dev/fb* /dev/graphics/fb* 2>/dev/null | tr '\n' ' ')"
 
 if ss -ltn 2>/dev/null | grep -q ':22 '; then
   echo "sshd    : LISTEN"
@@ -27,20 +33,42 @@ else
   echo "sshd    : TIDAK LISTEN"
 fi
 
-if grep -q ' / cgroup2 ' /proc/mounts 2>/dev/null; then
-  echo "cgroup  : v2 (unified)"
+echo "cgroup  : $(awk '$3=="cgroup"||$3=="cgroup2"{printf "%s@%s ", $3, $2}' /proc/mounts 2>/dev/null)"
+
+# --- layar -------------------------------------------------------------------
+# Framebuffer harus ada (driver virtio-gpu dimuat /vmpre) dan layar awal harus
+# bisa digambar. Screenshot diambil host lewat monitor QEMU.
+if [ -c /dev/fb0 ] || [ -c /dev/graphics/fb0 ]; then
+  echo "CITRUS-VM-FB0"
+  if /usr/local/bin/citrus-ui --once; then
+    echo "CITRUS-UI-OK"
+  else
+    echo "citrus-ui: GAGAL menggambar"
+  fi
+  echo "ui      : $(pgrep -f citrus-ui | tr '\n' ' ')"
 else
-  echo "cgroup  : v1 ($(ls /sys/fs/cgroup 2>/dev/null | tr '\n' ' '))"
+  echo "fb      : TIDAK ADA (driver grafis tidak termuat)"
 fi
 
-echo "--- uji container (podman) ---"
-/bin/busybox timeout 420 podman run --rm docker.io/library/busybox:latest \
-  echo CITRUS-CONTAINER-OK 2>&1 | tail -6
+# Uji inti container: crun + namespace + overlayfs + cgroup. Jaringan host
+# dipakai supaya hasilnya tidak bergantung pada modul netfilter kernel VM
+# (di HP driver itu menyatu; di kernel generik masih berupa modul).
+echo "--- uji container (podman, network=host) ---"
+/bin/busybox timeout 420 podman run --rm --network=host \
+  docker.io/library/busybox:latest echo CITRUS-CONTAINER-OK 2>&1 | tail -6
 
 echo "--- uji shim docker ---"
-/bin/busybox timeout 120 docker run --rm docker.io/library/busybox:latest \
-  echo CITRUS-DOCKER-SHIM-OK 2>&1 | tail -4
+/bin/busybox timeout 120 docker run --rm --network=host \
+  docker.io/library/busybox:latest echo CITRUS-DOCKER-SHIM-OK 2>&1 | tail -4
 
+# Informasi saja: jaringan container default butuh modul bridge/veth/netfilter.
+echo "--- info: jaringan container default ---"
+/bin/busybox timeout 120 podman run --rm \
+  docker.io/library/busybox:latest echo CITRUS-CONTAINER-NET-OK 2>&1 | tail -3
+
+# Layar terakhir sebelum mati: beri waktu host mengambil gambar.
+echo "CITRUS-VM: tidur 8 detik untuk screenshot terakhir"
+/bin/busybox sleep 8
 echo "########## CITRUS-VM-SELESAI ##########"
 sync
 /bin/busybox poweroff -f 2>/dev/null || echo o > /proc/sysrq-trigger

@@ -9,12 +9,21 @@ export HOME=/root
 
 echo 0 > /proc/sys/kernel/printk_ratelimit 2>/dev/null || true
 
-# --- cgroup v1: Podman/crun butuh hierarchy klasik ---------------------------
-if [ -d /sys/fs/cgroup ]; then
-  for c in cpu cpuacct cpuset memory blkio devices freezer pids; do
-    mkdir -p "/sys/fs/cgroup/$c"
-    mount -t cgroup -o "$c" none "/sys/fs/cgroup/$c" 2>/dev/null || true
-  done
+# --- cgroup: Podman/crun butuh hierarchy -------------------------------------
+# Di /sys (sysfs) kita tidak bisa membuat direktori, jadi /sys/fs/cgroup diberi
+# tmpfs dulu — persis yang dilakukan init Android — lalu controller v1 dipasang
+# di bawahnya. Kernel generik (uji QEMU) biasanya sudah memakai v2 unified;
+# kalau tidak ada satu pun controller v1 yang bisa dipasang, pakai cgroup2.
+mkdir -p /sys/fs/cgroup 2>/dev/null || true
+mountpoint -q /sys/fs/cgroup 2>/dev/null \
+  || mount -t tmpfs -o mode=755 tmpfs /sys/fs/cgroup 2>/dev/null || true
+v1=0
+for c in cpu cpuacct cpuset memory blkio devices freezer pids; do
+  mkdir -p "/sys/fs/cgroup/$c" 2>/dev/null || continue
+  mount -t cgroup -o "$c" none "/sys/fs/cgroup/$c" 2>/dev/null && v1=$((v1 + 1))
+done
+if [ "$v1" -eq 0 ]; then
+  mount -t cgroup2 none /sys/fs/cgroup 2>/dev/null || true
 fi
 
 # --- device node: kernel tanpa devtmpfs --------------------------------------

@@ -1,0 +1,71 @@
+#!/bin/bash
+# Boot QEMU untuk meja uji Citrus OS — HANYA dipakai scripts/28-vm-os.sh.
+#
+# Kenapa memakai skrip ini, bukan `qemu-system-aarch64 ...` langsung:
+#   * QEMU perlu layar (virtio-gpu) supaya "visual boot" bisa dibuktikan, bukan
+#     hanya dari log serial. Di macOS tidak ada jendela, jadi gambar diambil
+#     dengan perintah monitor `screendump` -> /vm/shots/*.ppm, lalu host
+#     mengubahnya jadi PNG (scripts/ppm2png.py).
+#   * Monitor QEMU dibuka lewat TCP lokal (127.0.0.1:4444) karena `nc` tidak
+#     selalu ada di image; bash /dev/tcp cukup. Satu koneksi dipakai terus:
+#     QEMU hanya menerima satu klien monitor pada satu waktu.
+#
+# Serial tetap ke stdout (console=ttyAMA0) supaya skrip uji bisa membaca
+# kemajuan boot, sedangkan console=tty0 membuat log kernel yang sama tampil di
+# layar. Urutan console= penting: /dev/console harus tetap ttyAMA0, jadi tty0
+# ditulis lebih dulu.
+set -u
+
+WAIT="${WAIT:-600}"
+MON="${MON:-4444}"
+
+mkdir -p /vm/shots
+rm -f /vm/shots/*.ppm
+
+echo "CITRUS-VM: qemu mulai $(date +%T)"
+
+timeout "$WAIT" qemu-system-aarch64 \
+  -M virt -cpu cortex-a53 -m 2048 -smp 4 -no-reboot \
+  -display none \
+  -serial stdio \
+  -monitor "tcp:127.0.0.1:${MON},server=on,wait=off" \
+  -device virtio-gpu-pci \
+  -kernel /vm/vmlinuz -initrd /vm/initramfs.cpio \
+  -append "console=tty0 console=ttyAMA0 rdinit=/vmpre loglevel=7 citrus.vm=1" \
+  -drive file=/vm/disk.img,format=raw,if=virtio,cache=writeback \
+  -netdev user,id=n0,hostfwd=tcp:0.0.0.0:22-:22 \
+  -device virtio-net-pci,netdev=n0 &
+QP=$!
+
+# Tunggu monitor siap, lalu buka satu koneksi tetap (fd 3).
+MON_FD=-1
+for _ in $(seq 1 40); do
+  exec 3<>"/dev/tcp/127.0.0.1/${MON}" 2>/dev/null && { MON_FD=3; break; }
+  sleep 0.5
+done
+[ "$MON_FD" -eq 3 ] && echo "CITRUS-VM: monitor layar terhubung" \
+                    || echo "CITRUS-VM: monitor layar TIDAK terhubung"
+
+# Ambil gambar layar. Kalau monitor sudah tutup, diamkan saja.
+shot() {
+  local f="/vm/shots/$(printf 't%03d' "$1").ppm"
+  printf 'screendump %s\n' "$f" >&3 2>/dev/null || true
+  sleep 0.7
+}
+
+i=0
+while kill -0 "$QP" 2>/dev/null; do
+  sleep 4
+  i=$((i + 1))
+  # 4 detik sekali sampai 2 menit (fase boot), lalu 20 detik sekali.
+  if [ "$MON_FD" -eq 3 ] && { [ "$i" -le 30 ] || [ $((i % 5)) -eq 0 ]; }; then
+    shot $((i * 4))
+  fi
+  [ "$i" -ge 150 ] && break
+done
+
+wait "$QP" 2>/dev/null
+rc=$?
+exec 3>&-
+echo "CITRUS-VM: qemu selesai $(date +%T) rc=$rc"
+exit 0

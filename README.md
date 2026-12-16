@@ -44,6 +44,20 @@ v1 (today)                                 v2 (target)
                                            └───────────────────────────────┘
 ```
 
+## It boots — and shows it
+
+No X, no Wayland. `citrus-ui` paints the machine's state straight into the
+framebuffer, and the QEMU bench (`make vm`) captures it with QEMU's
+`screendump`. Same rootfs, same initramfs, same s6 services as the phone:
+
+![kernel and init on screen](docs/img/vm-boot.png)
+
+![Citrus OS screen](docs/img/vm-ui.png)
+
+The screen is not decoration: it is the fastest way to see that init found
+`userdata`, `switch_root` worked, sshd listens, and podman is installed —
+without a serial cable or adb.
+
 ## Why this device
 
 - Cheap, plentiful, and repairable — a spare phone is the ideal server board.

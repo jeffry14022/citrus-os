@@ -41,10 +41,22 @@ rm -rf /ir && mkdir -p /ir/bin /ir/sbin /ir/proc /ir/sys /ir/dev /ir/tmp /ir/run
 cp /src/init /ir/init
 cp /bin/busybox /ir/bin/busybox
 /ir/bin/busybox --install -s /ir/bin
+# PENTING: --install membuat symlink ABSOLUT ke /ir/bin/busybox (path build).
+# Di HP initramfs diekstrak ke /, jadi semua applet (mount, sed, dd) gagal
+# "not found" dan init mati di baris pertama. Ubah jadi relatif.
+cd /ir/bin
+for a in *; do
+  [ -L "$a" ] && ln -sfn busybox "$a"
+done
+cd /ir
 chmod +x /ir/init /ir/bin/busybox
-cd /ir && find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
+find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
 '
 printf '  initramfs: %s\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"
+
+step "Periksa isi initramfs (symlink tidak boleh menggantung)"
+python3 "$(dirname "$0")/../scripts/kernel/cpio-check.py" "$IR/initramfs.cpio" \
+  || die "initramfs rusak: symlink menunjuk path build"
 
 step "Rakit boot.img (kernel + initramfs kita)"
 python3 "$(dirname "$0")/../scripts/kernel/repack-boot.py" --base "$BASE_IMG" \

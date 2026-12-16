@@ -24,6 +24,20 @@ sendiri setelah reboot. v2 ada karena kernel MIUI tidak punya namespace dan
 `BINFMT_MISC` yang dibutuhkan container dan Wine/MT5 — sekaligus karena bagian
 yang menarik justru mengganti Android sepenuhnya.
 
+## Bukti boot: layar
+
+Tanpa X/Wayland. `citrus-ui` menggambar keadaan mesin langsung ke framebuffer,
+dan meja uji QEMU (`make vm`) menangkapnya dengan `screendump`. Rootfs,
+initramfs, dan service s6-nya sama dengan yang dipakai HP:
+
+![kernel dan init di layar](docs/img/vm-boot.png)
+
+![Layar Citrus OS](docs/img/vm-ui.png)
+
+Layar ini bukan hiasan: ini cara tercepat melihat bahwa init menemukan
+`userdata`, `switch_root` berhasil, sshd listen, dan podman terpasang — tanpa
+kabel serial atau adb.
+
 ## Mulai cepat (v1)
 
 Butuh: macOS/Linux, `adb`, `fastboot`, bootloader unlocked, ROM resmi sesuai versi

@@ -8,6 +8,16 @@
 
 export PATH=/bin:/sbin
 BB=/bin/busybox
+
+# Semua applet busybox harus ada di /bin sebagai symlink RELATIF. Kalau
+# initramfs dirakit dengan `busybox --install -s <path-build>`, symlink menunjuk
+# path itu dan hilang saat boot — init lalu mati di `mount -t proc` dengan
+# "mount: not found" (pernah terjadi; ketahuan lewat uji QEMU).
+if ! command -v mount >/dev/null 2>&1; then
+  for _a in $($BB --list 2>/dev/null); do
+    [ -e "/bin/$_a" ] || $BB ln -sf busybox "/bin/$_a" 2>/dev/null
+  done
+fi
 log() { echo "citrus: $*" > /dev/kmsg 2>/dev/null; }
 
 # Jejak boot ke ekor partisi `cache` (di luar filesystem, tahan reboot).
@@ -40,6 +50,15 @@ jejak() {
 die() {
   log "GAGAL: $*"
   jejak "GAGAL: $*"
+  # Mode uji QEMU (citrus.vm=1): matikan mesin supaya skrip uji tidak menunggu
+  # batas waktu. Di HP tidak ada parameter ini, jadi HP tetap diam (bisa dibaca
+  # jejaknya) alih-alih restart berulang.
+  case "$(cat /proc/cmdline 2>/dev/null)" in
+    *citrus.vm=1*)
+      $BB poweroff -f 2>/dev/null
+      echo o > /proc/sysrq-trigger 2>/dev/null
+      ;;
+  esac
   # JANGAN exec shell: stdin tidak ada (tanpa console), shell langsung EOF lalu
   # exit -> kernel panic "Attempted to kill init" -> HP restart berulang.
   # Diam di sini lebih baik: HP tetap hidup, jejak sudah tersimpan.
@@ -64,6 +83,13 @@ mknod /dev/kmsg    c 1 11
 mknod /dev/tty     c 5 0
 mknod /dev/console c 5 1
 mknod /dev/ptmx    c 5 2
+# Container: rootless podman & slirp4netns butuh /dev/net/tun, fuse-overlayfs
+# butuh /dev/fuse. Tanpa node ini podman tetap jalan tapi jaringan container
+# gagal ("failed to add tun device" / "fusermount: not found").
+mkdir -p /dev/net
+mknod /dev/net/tun c 10 200 2>/dev/null
+mknod /dev/fuse    c 10 229 2>/dev/null
+chmod 666 /dev/net/tun /dev/fuse 2>/dev/null
 chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
 
 mount -t devpts devpts /dev/pts

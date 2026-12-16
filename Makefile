@@ -83,7 +83,7 @@ os-flash: ## Flash Citrus OS ke HP (userdata + boot), reboot
 os-verify: ## Cek Citrus OS lewat SSH (kernel, s6, wifi, container)
 	@bash os/verify.sh $(ARGS)
 
-vm: ## Uji lapisan OS di QEMU (initramfs -> rootfs -> s6 -> podman), tanpa HP
+vm: ## Uji lapisan OS di QEMU + tangkapan layar (boot -> s6 -> sshd -> podman -> UI), tanpa HP
 	@bash scripts/28-vm-os.sh
 
 vm-disk: ## Rakit ulang disk uji QEMU (setelah rootfs berubah)
