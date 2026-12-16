@@ -59,6 +59,9 @@ kernel: ## Build kernel kustom (BINFMT_MISC + namespace) -> build/kernel/Image
 flash-kernel: ## Tanam kernel kustom ke boot.img + flash + reboot
 	@bash scripts/16-flash-kernel.sh
 
+kernel-layar: ## Build kernel dengan layar (fbdev + VT + fbcon) -> build/kernel-layar/Image
+	@bash scripts/kernel/build-layar.sh
+
 containers: ## Pasang Podman/crun + shim `docker` di chroot
 	@adb shell '/debug_ramdisk/su -c "chroot /data/local/ubuntu/rootfs /usr/bin/env -i HOME=/root PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -s"' < scripts/17-podman-setup.sh
 
@@ -70,6 +73,9 @@ os-deploy: ## Kirim rootfs Citrus OS ke HP
 
 os-image: ## Bikin boot.img Citrus OS (kernel + initramfs kita), tanpa HP
 	@bash os/build-bootimg.sh $(ARGS)
+
+os-image-stok: ## boot.img Citrus OS dengan kernel STOK (initramfs + layar diuji dulu)
+	@IMAGE="$(CURDIR)/build/stock/Image-stock" OUT_IMG="$(CURDIR)/build/os/boot-citrusos-stock.img" bash os/build-bootimg.sh
 
 os-vendor: ## Ambil modul + firmware Wi-Fi dari HP (perlu Android hidup)
 	@bash os/fetch-vendor.sh

@@ -30,8 +30,12 @@ need fastboot
 [ "$DO_DATA" -eq 1 ] && [ ! -f "$DATA_IMG" ] && die "userdata.img belum ada: $DATA_IMG (jalankan: make os-image)"
 
 step "Masuk fastboot"
-adb reboot bootloader 2>/dev/null || true
-for _ in $(seq 1 30); do fastboot devices | grep -q fastboot && break; sleep 2; done
+if ! adb reboot bootloader 2>/dev/null; then
+  # Tanpa adb (USB debugging mati setelah wipe), satu-satunya jalan masuk:
+  # matikan HP, lalu tahan Vol Down + Power ~12 detik.
+  c_yellow "  adb tidak tersedia. Tahan Vol Down + Power ~12 dtk sampai layar fastboot."
+fi
+for _ in $(seq 1 60); do fastboot devices | grep -q fastboot && break; sleep 2; done
 fastboot devices | grep -q fastboot || die "HP tidak masuk fastboot."
 
 if [ "$WIPE" -eq 1 ]; then

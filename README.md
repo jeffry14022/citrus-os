@@ -147,7 +147,7 @@ Checked directly on the phone, not assumed from a spec sheet:
 1. ✅ Custom kernel builds with `BINFMT_MISC`, `PID_NS`, `IPC_NS`, `SYSVIPC`, `CGROUP_PIDS`.
 2. ⬜ Flash it, confirm Wi-Fi / SSH / battery guard survive.
 3. ⬜ Boot straight into Citrus OS: own initramfs `init`, own Debian-based rootfs, Android UI never starts.
-4. ⬜ Minimal desktop on `/dev/dri/card0` (software rendering first).
+4. 🚧 Minimal desktop: `citrus-ui` paints state straight into the framebuffer and is proven in QEMU (`make vm`); the phone panel needs the fbdev/VT/fbcon kernel (`make kernel-layar`, see `docs/11-layar-hp.md`).
 5. ⬜ Camera capture over V4L2.
 6. ⬜ Modem: QMI data as a backup uplink, then SMS/calls.
 
@@ -177,6 +177,7 @@ while doing the work). Start with:
 - `docs/08-kernel-binfmt.md` — custom kernel: namespaces, `BINFMT_MISC`, container path
 - `docs/09-boot-uji.md` — testing a kernel with no console: boot traces, DTB sources, and the fastboot false positive
 - `docs/10-vm-uji.md` — QEMU bench that mirrors the phone's partition layout, so the OS layer is tested without flashing
+- `docs/11-layar-hp.md` — the phone's own panel: why stock config has no framebuffer, the techpack `DRM_MSM` trick, and the fbdev/VT/fbcon kernel
 - `docs/06-rollback.md` — back to clean MIUI
 
 ## License

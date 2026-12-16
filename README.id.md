@@ -111,7 +111,7 @@ make containers            # podman + crun + shim `docker`
 1. ✅ Kernel kustom dengan `BINFMT_MISC`, `PID_NS`, `IPC_NS`, `SYSVIPC`, `CGROUP_PIDS`.
 2. ⬜ Flash, pastikan Wi-Fi / SSH / penjaga baterai tetap hidup.
 3. ⬜ Boot langsung ke Citrus OS: `init` sendiri, rootfs Debian sendiri, Android tidak jalan.
-4. ⬜ Desktop minimal di `/dev/dri/card0` (render software dulu).
+4. 🚧 Desktop minimal: `citrus-ui` menggambar langsung ke framebuffer dan sudah terbukti di QEMU (`make vm`); panel HP butuh kernel fbdev/VT/fbcon (`make kernel-layar`, lihat `docs/11-layar-hp.md`).
 5. ⬜ Kamera lewat V4L2.
 6. ⬜ Modem: data QMI sebagai uplink cadangan, lalu SMS/telepon.
 
