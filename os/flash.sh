@@ -35,10 +35,13 @@ for _ in $(seq 1 30); do fastboot devices | grep -q fastboot && break; sleep 2; 
 fastboot devices | grep -q fastboot || die "HP tidak masuk fastboot."
 
 if [ "$WIPE" -eq 1 ]; then
-  step "Hapus userdata + metadata (fastboot -w)"
+  step "Hapus userdata + metadata (erase, tanpa fastboot -w)"
   # Wajib sebelum boot Citrus: kalau tidak, sisa enkripsi FBE Android dan
   # kunci di partisi metadata bisa membuat /data tidak bisa dipakai.
-  fastboot -w
+  # Jangan pakai `fastboot -w`: di macOS platform-tools mencoba membuat image
+  # f2fs dengan make_f2fs dan gagal ("Cannot generate image for userdata").
+  fastboot erase userdata 2>&1 | tail -1
+  fastboot erase metadata 2>&1 | tail -1 || true
 fi
 
 if [ "$DO_DATA" -eq 1 ]; then

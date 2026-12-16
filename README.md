@@ -122,7 +122,8 @@ Checked directly on the phone, not assumed from a spec sheet:
 | `Makefile` | all entry points (`make help`) |
 | `docs/` | step-by-step notes (Indonesian, from real runs) |
 | `scripts/00..17` | host-side tools: check, patch, flash, build rootfs, build kernel |
-| `scripts/kernel/` | captured device `.config` + kernel builder image |
+| `scripts/kernel/` | captured device `.config`, boot.img packer (`repack-boot.py`), clang/shrink builds |
+| `scripts/28-vm-os.sh` | QEMU bench: same initramfs, same rootfs, GPT partitions named like the phone |
 | `scripts/rootfs/` | Ubuntu rootfs build + `chargeguard`, `tailscaled` services |
 | `device/` | on-device scripts (`start.sh`, `status.sh`, the ramdisk bootstrap) |
 | `build/` | generated artifacts (git-ignored) |
@@ -161,6 +162,7 @@ while doing the work). Start with:
 - `docs/07-bootstrap-root.md` — automatic root via ramdisk overlay
 - `docs/08-kernel-binfmt.md` — custom kernel: namespaces, `BINFMT_MISC`, container path
 - `docs/09-boot-uji.md` — testing a kernel with no console: boot traces, DTB sources, and the fastboot false positive
+- `docs/10-vm-uji.md` — QEMU bench that mirrors the phone's partition layout, so the OS layer is tested without flashing
 - `docs/06-rollback.md` — back to clean MIUI
 
 ## License

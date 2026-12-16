@@ -37,7 +37,14 @@ jejak() {
   $BB sync
 }
 
-die() { log "GAGAL: $*"; jejak "GAGAL: $*"; exec $BB sh; }
+die() {
+  log "GAGAL: $*"
+  jejak "GAGAL: $*"
+  # JANGAN exec shell: stdin tidak ada (tanpa console), shell langsung EOF lalu
+  # exit -> kernel panic "Attempted to kill init" -> HP restart berulang.
+  # Diam di sini lebih baik: HP tetap hidup, jejak sudah tersimpan.
+  while :; do $BB sleep 3600; done
+}
 
 # --- 1. filesystem dasar -----------------------------------------------------
 mount -t proc  proc  /proc

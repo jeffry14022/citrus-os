@@ -82,7 +82,21 @@ Membuat `dtbo.img` berisi satu DTB saja **membuat HP tidak bisa boot sama sekali
 mengganti DTB, lakukan lewat `--dtb` di `repack-boot.py` (DTB ditempel di
 `boot.img`) dan **jangan** menimpa partisi `dtbo` kecuali dengan tabel lengkap.
 
-## 5. Yang sudah terbukti dan yang sudah gugur
+## 5. Ukuran binary per toolchain
+
+| build | Image | `image_size` | gzip |
+|---|---|---|---|
+| kernel stok (clang 10.0.7) | 34.730.496 | 0x2462000 | 15.197.572 |
+| kita, **clang 10** | 34.505.216 | 0x2575000 | 15.960.997 |
+| kita, GCC 9.4 | 36.338.176 | 0x2734000 | 17.217.846 |
+| chisa 4.19.95 | 29.559.296 | 0x1f91000 | 11.366.993 |
+
+Build clang hanya berbeda **11 simbol** dari build GCC, semuanya hasil deteksi
+toolchain (`CONFIG_CC_IS_CLANG`, `CONFIG_GCC_VERSION`, ...) — tidak ada fitur
+yang berubah. Jadi perbandingan GCC vs clang adalah eksperimen yang bersih.
+Ukuran Image clang hanya 0,6% di atas stok; GCC 4,6% di atas.
+
+## 6. Yang sudah terbukti dan yang sudah gugur
 
 | dugaan | hasil |
 |---|---|

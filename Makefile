@@ -68,8 +68,8 @@ os: ## Build rootfs Citrus OS (Debian minimal) -> build/dist/citrus-os-rootfs.ta
 os-deploy: ## Kirim rootfs Citrus OS ke HP
 	@bash os/deploy.sh
 
-os-image: ## Bikin boot.img Citrus OS (kernel + initramfs sendiri)
-	@bash os/build-initramfs.sh $(ARGS)
+os-image: ## Bikin boot.img Citrus OS (kernel + initramfs kita), tanpa HP
+	@bash os/build-bootimg.sh $(ARGS)
 
 os-vendor: ## Ambil modul + firmware Wi-Fi dari HP (perlu Android hidup)
 	@bash os/fetch-vendor.sh
@@ -83,6 +83,12 @@ os-flash: ## Flash Citrus OS ke HP (userdata + boot), reboot
 os-verify: ## Cek Citrus OS lewat SSH (kernel, s6, wifi, container)
 	@bash os/verify.sh $(ARGS)
 
+vm: ## Uji lapisan OS di QEMU (initramfs -> rootfs -> s6 -> podman), tanpa HP
+	@bash scripts/28-vm-os.sh
+
+vm-disk: ## Rakit ulang disk uji QEMU (setelah rootfs berubah)
+	@bash scripts/28-vm-os.sh --rebuild --disk-only
+
 backup: ## Backup rootfs ke /sdcard lalu tarik ke Mac
 	@bash scripts/50-backup.sh
 
@@ -92,4 +98,4 @@ logs: ## Lihat log server di HP
 clean: ## Hapus artefak build lokal (rootfs di HP tidak disentuh)
 	rm -rf build/rootfs build/dist
 
-.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-vendor os-rootfsimg os-flash os-verify backup logs clean
+.PHONY: help tools check rom patch flash-boot bootstrap rootfs test deploy start stop status verify selftest kernel flash-kernel containers os os-deploy os-image os-vendor os-rootfsimg os-flash os-verify vm vm-disk backup logs clean
