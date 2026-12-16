@@ -151,6 +151,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="boot.img dasar (AVB netral)")
     ap.add_argument("--kernel", help="Image mentah pengganti (akan digzip)")
+    ap.add_argument("--ramdisk", help="ramdisk pengganti (cpio newc; digzip otomatis)")
     ap.add_argument("--no-gzip", action="store_true", help="simpan kernel mentah")
     ap.add_argument("--add-cmdline", metavar="TEKS",
                     help="tambahkan parameter ke cmdline (mis. 'panic=5 oops=panic')")
@@ -194,7 +195,16 @@ def main():
     print(f"  kernel : {len(raw):,} byte -> {len(kern):,} byte"
           f"{' (mentah)' if a.no_gzip else ' (gzip)'}")
 
-    out = img.build(kern, pad_to=len(data), ident=img.id)
+    rd = None
+    if a.ramdisk:
+        rd = open(a.ramdisk, "rb").read()
+        if rd[:6] == b"070701":  # cpio newc mentah -> mkbootimg memakai gzip
+            rd = gzip.compress(rd, 9, mtime=0)
+            print(f"  ramdisk: {len(rd):,} byte (cpio digzip)")
+        else:
+            print(f"  ramdisk: {len(rd):,} byte (apa adanya)")
+
+    out = img.build(kern, ramdisk=rd, pad_to=len(data), ident=img.id)
     if a.add_cmdline:
         # cmdline ada di offset 64 (512 byte). Tambahan harus muat.
         old = out[64:576].split(b"\x00", 1)[0]

@@ -1,0 +1,120 @@
+#!/bin/busybox sh
+# Citrus OS — initramfs PEMANEN (harvest) v1.
+#
+# Dipasangkan dengan kernel STOK yang sudah terbukti boot, jadi ia SELALU jalan.
+# Tugasnya: menyelamatkan isi /sys/fs/pstore — yaitu log kernel yang boot
+# SEBELUMNYA (kernel yang mati). Ini perlu karena init Android menghapus berkas
+# pstore saat boot, jadi membaca dari Android sering sudah terlambat (terbukti:
+# rekaman chisa terbaca sekali, lalu kosong setelah boot berikutnya).
+#
+# Alur:
+#   1. salin /sys/fs/pstore/* + dmesg boot ini ke /tmp/h.txt
+#   2. tulis ke 2 MiB terakhir partisi `cache` (di luar filesystem, aman)
+#   3. tulis BCB "bootonce-bootloader" ke partisi `misc`
+#   4. reboot -> bootloader masuk FASTBOOT sendiri, host lanjut tanpa tombol
+#
+# Kalau langkah 3/4 gagal, HP akan boot lagi ke image ini; host tetap butuh
+# tombol. Tidak ada yang rusak: dump sudah tersimpan sebelum reboot.
+
+export PATH=/bin:/sbin
+BB=/bin/busybox
+REGION=2097152
+
+say() { echo "citrus-harvest: $*" > /dev/kmsg 2>/dev/null; }
+
+mount -t proc  proc  /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /dev
+mkdir -p /tmp
+for spec in "null 1 3" "zero 1 5" "full 1 7" "random 1 8" "urandom 1 9" \
+            "kmsg 1 11" "console 5 1" "tty 5 0"; do
+  set -- $spec
+  [ -e "/dev/$1" ] || $BB mknod "/dev/$1" c "$2" "$3"
+done
+chmod 666 /dev/null /dev/zero /dev/random /dev/urandom /dev/kmsg 2>/dev/null
+
+sysdir_for() {
+  for u in /sys/class/block/*/uevent; do
+    [ -r "$u" ] || continue
+    [ "$(sed -n 's/^PARTNAME=//p' "$u")" = "$1" ] || continue
+    dirname "$u"
+    return 0
+  done
+  return 1
+}
+
+# tulis_ekor <sysdir> <file> : dd ke REGION terakhir partisi
+tulis_ekor() {
+  _dir=$1; _src=$2
+  _mm=$(cat "$_dir/dev" 2>/dev/null) || return 1
+  _sz=$(cat "$_dir/size" 2>/dev/null) || return 1
+  _off=$(( _sz * 512 - REGION ))
+  [ "$_off" -gt 0 ] || return 1
+  rm -f /dev/dbg
+  $BB mknod /dev/dbg b "${_mm%%:*}" "${_mm##*:}" || return 1
+  $BB dd if="$_src" of=/dev/dbg bs=1 seek="$_off" conv=notrunc 2>/dev/null || return 1
+  say "tulis $($BB wc -c < "$_src") byte ke $_dir@$_off"
+  return 0
+}
+
+# tulis_awal <sysdir> <file> : dd 2048 byte pertama partisi
+tulis_awal() {
+  _dir=$1; _src=$2
+  _mm=$(cat "$_dir/dev" 2>/dev/null) || return 1
+  rm -f /dev/dbg
+  $BB mknod /dev/dbg b "${_mm%%:*}" "${_mm##*:}" || return 1
+  $BB dd if="$_src" of=/dev/dbg bs=2048 count=1 conv=notrunc 2>/dev/null || return 1
+  say "tulis blok awal $_dir"
+  return 0
+}
+
+# --- 1. kumpulkan -----------------------------------------------------------
+{
+  echo "=== CITRUS-HARVEST v1 $(date '+%F %T') ==="
+  echo "__KERNEL__ $(cat /proc/version 2>/dev/null)"
+  echo
+  echo "--- isi /sys/fs/pstore ---"
+  for f in /sys/fs/pstore/*; do
+    [ -f "$f" ] || continue
+    echo "### $(basename "$f") ($($BB wc -c < "$f") byte)"
+    cat "$f" 2>/dev/null
+    echo
+  done
+  if [ -f /proc/last_kmsg ]; then
+    echo "--- /proc/last_kmsg ---"
+    cat /proc/last_kmsg 2>/dev/null
+  fi
+  echo
+  echo "--- dmesg boot ini (kernel stok) ---"
+  $BB dmesg 2>/dev/null
+} > /tmp/h.txt
+
+say "ukuran hasil panen: $($BB wc -c < /tmp/h.txt) byte"
+
+# --- 2. simpan ke ujung partisi cache --------------------------------------
+SAVED=""
+for cand in cache userdata; do
+  d=$(sysdir_for "$cand") || continue
+  if tulis_ekor "$d" /tmp/h.txt; then SAVED=$cand; break; fi
+done
+say "disimpan ke: ${SAVED:-TIDAK ADA}"
+$BB sync
+
+# --- 3. minta bootloader masuk fastboot ------------------------------------
+# BCB: struct bootloader_message, `command` di offset 0 (32 byte). Nilai yang
+# dipakai `adb reboot bootloader` adalah "bootonce-bootloader". Sisa 2 KiB
+# di-nol-kan supaya perintah lama tidak ikut terbaca.
+if d=$(sysdir_for misc); then
+  $BB dd if=/dev/zero of=/tmp/bcb.bin bs=2048 count=1 2>/dev/null
+  $BB printf 'bootonce-bootloader' | $BB dd of=/tmp/bcb.bin bs=1 conv=notrunc 2>/dev/null
+  tulis_awal "$d" /tmp/bcb.bin && say "BCB ditulis"
+fi
+$BB sync
+
+# --- 4. reboot -------------------------------------------------------------
+say "reboot ke fastboot"
+$BB sleep 2
+echo b > /proc/sysrq-trigger 2>/dev/null
+$BB sleep 5
+$BB reboot -f 2>/dev/null
+while :; do $BB sleep 3600; done
