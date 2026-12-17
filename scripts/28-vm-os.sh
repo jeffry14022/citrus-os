@@ -86,6 +86,7 @@ MODS="virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci
 virtio_blk crc32c_generic jbd2 mbcache crc16 ext4
 failover net_failover virtio_net
 overlay fuse
+evdev uinput
 drm drm_kms_helper drm_shmem_helper virtio_dma_buf virtio-gpu"
 
 if [ "$(cat "$VM/.kernel" 2>/dev/null)" != "$(basename "$DEB")" ]; then
@@ -254,10 +255,36 @@ SSH_PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("",0));p=s.getsoc
 c_dim "  SSH ke VM: ssh -p $SSH_PORT -i ~/.ssh/id_ed25519_poco root@127.0.0.1"
 c_dim "  Layar    : screenshot otomatis -> $VM/shots/"
 : > "$LOG"
+# Uji SSH dari host sambil QEMU berjalan: "sshd listen" hanya membuktikan
+# socket ada; login sungguhan membuktikan kunci, shell, dan PAM bekerja.
+SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519_poco}"
+rm -f "$VM/ssh.out" "$VM/ssh.ok"
+(
+  for _ in $(seq 1 150); do
+    if ssh -p "$SSH_PORT" -i "$SSH_KEY" -o StrictHostKeyChecking=no \
+         -o UserKnownHostsFile=/dev/null -o BatchMode=yes \
+         -o ConnectTimeout=5 -o LogLevel=ERROR root@127.0.0.1 \
+         'uname -sr; cat /etc/hostname' > "$VM/ssh.out" 2>&1; then
+      : > "$VM/ssh.ok"
+      break
+    fi
+    sleep 2
+  done
+) &
+SSH_WAITER=$!
 docker run --rm --platform linux/amd64 -p "$SSH_PORT":22 \
   -v "$VOL":/vm -v "$(cd "$(dirname "$0")/../os/vm" && pwd)":/qm:ro \
   -e WAIT="$WAIT" "$QIMG" /qm/run-qemu \
   2>&1 | tee "$LOG" | grep -aE "CITRUS|citrus:|Run /|vmpre|s6-|sshd|podman|docker|ERROR|GAGAL|Kernel panic|switch_root|uname|hostname|pid1|rootfs|services|net |cgroup|fb0|fbcon|virtio-gpu|drm" || true
+wait "$SSH_WAITER" 2>/dev/null || true
+kill "$SSH_WAITER" 2>/dev/null || true
+if [ -f "$VM/ssh.ok" ]; then
+  printf 'CITRUS-SSH-OK\n' >> "$LOG"
+  printf '  ssh     : %s\n' "$(tr '\n' ' ' < "$VM/ssh.out")"
+else
+  printf 'CITRUS-SSH-GAGAL\n' >> "$LOG"
+  c_red "  ssh     : login dari host GAGAL"
+fi
 
 # --- 5b. ambil screenshot dari volume ----------------------------------------
 # Dikompres: screenshot mentah 1280x800 PPM ~3 MB per berkas dan streaming
@@ -288,10 +315,19 @@ cek = [
     ("PID 1 = s6", "pid1    : s6-svscan"),
     ("rootfs ter-mount", "rootfs  : /dev/"),
     ("sshd listen", "sshd    : LISTEN"),
+    ("SSH login dari host", "CITRUS-SSH-OK"),
     ("shim docker jalan", "CITRUS-DOCKER-SHIM-OK"),
+    ("volume container tetap", "CITRUS-VOLUME-OK"),
+    ("build image jalan", "CITRUS-BUILD-OK"),
+    ("image hasil build jalan", "CITRUS-BUILD-RUN-OK"),
     ("container podman jalan", "CITRUS-CONTAINER-OK"),
     ("framebuffer ada", "CITRUS-VM-FB0"),
     ("layar awal tergambar", "CITRUS-UI-OK"),
+    ("layar bisa dibaca ulang", "CITRUS-UI-DUMP-OK"),
+    ("sentuh buka terminal", "CITRUS-TOUCH-TERM-OK"),
+    ("keyboard layar mengetik", "CITRUS-KEYBOARD-OK"),
+    ("tombol kembali", "CITRUS-TOUCH-BACK-OK"),
+    ("sentuh buka setelan", "CITRUS-TOUCH-SETELAN-OK"),
     ("tangkapan layar ada", "X" if shots else "TIDAK ADA"),
     ("VM selesai", "CITRUS-VM-SELESAI"),
 ]
@@ -313,7 +349,7 @@ if shots:
     print(f"\n  Layar: {len(shots)} tangkapan -> {sys.argv[2]}")
     print(f"  Contoh: {', '.join(shots[:4])} ... {shots[-1]}")
 if "CITRUS-VM-SELESAI" in d and gagal == 0:
-    print("\n  SIMPULAN: lapisan OS + layar bekerja (boot -> s6 -> sshd -> podman -> UI).")
+    print("\n  SIMPULAN: lapisan OS + layar + sentuh bekerja (boot -> s6 -> sshd -> podman run/volume/build -> UI + keyboard).")
 else:
     print(f"\n  SIMPULAN: BELUM lengkap. Baca log: {sys.argv[1]}")
 PY

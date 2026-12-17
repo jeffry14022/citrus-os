@@ -38,6 +38,22 @@ Layar ini bukan hiasan: ini cara tercepat melihat bahwa init menemukan
 `userdata`, `switch_root` berhasil, sshd listen, dan podman terpasang — tanpa
 kabel serial atau adb.
 
+Dan layar ini **bisa dipakai**: `citrus-ui` membaca touchscreen (dan keyboard
+USB) langsung dari evdev Linux, tanpa X/Wayland/libinput. Tap **WADAH** atau
+**TERMINAL** di dock, lalu terbuka PTY bash sungguhan dengan keyboard QWERTY di
+layar — ketik `docker ps`, `podman ps`, apa pun yang biasa diketik lewat SSH.
+**SETELAN** menampilkan daftar perangkat sentuh dan koordinat tap terakhir
+untuk kalibrasi; `citrus-ui --tap X Y` bisa mengendalikan layar dari SSH.
+
+![Terminal + keyboard layar di QEMU](docs/img/vm-term.png)
+
+| Tata letak HP — terminal + keyboard | Tata letak HP — uji sentuh |
+|---|---|
+| ![Terminal HP](docs/img/ui-term-hp.png) | ![Setelan HP](docs/img/ui-settings-hp.png) |
+
+(Dua gambar ukuran HP dirender dari `citrus-ui.c` yang sama lewat
+`make ui-preview`; gambar VM adalah `screendump` QEMU sungguhan.)
+
 ## Mulai cepat (v1)
 
 Butuh: macOS/Linux, `adb`, `fastboot`, bootloader unlocked, ROM resmi sesuai versi
@@ -78,7 +94,7 @@ make containers            # podman + crun + shim `docker`
 | Layar | `/dev/dri/card0` (`msm_drm`, `qcom,sde-kms`) | compositor Wayland bisa modeset tanpa Android |
 | GPU | `/dev/kgsl-3d0` | Adreno lewat kgsl, bukan DRM — GL dipercepat butuh libhybris |
 | Kamera | `/dev/video0,1,2,32,33` | V4L2 terbuka |
-| Touch/tombol | `/dev/input/event0..5` | bisa dipakai langsung |
+| Touch/tombol | `/dev/input/event0..5` | bisa dipakai langsung; `citrus-ui` membaca evdev sentuh + keyboard, lengkap dengan keyboard layar dan aplikasi terminal |
 | Modem | `/dev/smd7,8,11`, `/dev/rmnet_ctrl` | jalur QMI ada; telepon/SMS butuh RIL |
 
 ## Jalan buntu yang sudah dipecahkan
@@ -111,7 +127,7 @@ make containers            # podman + crun + shim `docker`
 1. ✅ Kernel kustom dengan `BINFMT_MISC`, `PID_NS`, `IPC_NS`, `SYSVIPC`, `CGROUP_PIDS`.
 2. ⬜ Flash, pastikan Wi-Fi / SSH / penjaga baterai tetap hidup.
 3. ⬜ Boot langsung ke Citrus OS: `init` sendiri, rootfs Debian sendiri, Android tidak jalan.
-4. 🚧 Desktop minimal: `citrus-ui` menggambar langsung ke framebuffer dan sudah terbukti di QEMU (`make vm`); panel HP butuh kernel fbdev/VT/fbcon (`make kernel-layar`, lihat `docs/11-layar-hp.md`).
+4. 🚧 Desktop minimal: `citrus-ui` menggambar langsung ke framebuffer, dengan input touchscreen/evdev, keyboard layar, terminal PTY bash sungguhan, dan akses `docker`/`podman` — semuanya terbukti end-to-end di QEMU (`make vm`). Panel HP tetap butuh kernel fbdev/VT/fbcon di-flash (`make kernel-layar`, lihat `docs/11-layar-hp.md`).
 5. ⬜ Kamera lewat V4L2.
 6. ⬜ Modem: data QMI sebagai uplink cadangan, lalu SMS/telepon.
 

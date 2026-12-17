@@ -17,6 +17,7 @@ tidak bisa ditiru mesin: **binary kernel Qualcomm** dan **driver Wi-Fi**.
 | PID 1 / service | **sama** | `os/overlay/usr/sbin/init` → s6 → sshd, chargeguard, ui |
 | Container | **sama** | podman + crun + overlay di dalam VM |
 | Layar | **beda driver** | `/dev/fb0` dari virtio-gpu; di HP dari driver Qualcomm (program UI-nya sama) |
+| Sentuh + keyboard | **beda sumber event** | di VM lewat `/dev/uinput` + `evdev`; di HP dari touchscreen + USB keyboard bila ada (kode pembacanya sama) |
 | Kernel | **beda** | kernel arm64 generik Debian 6.1 (punya DRM); kernel Qualcomm tidak bisa boot di mesin `virt` |
 | Wi-Fi | **tidak diuji** | butuh driver + firmware + wlan0; service `wifi` akan gagal dengan sopan |
 
@@ -96,6 +97,39 @@ gambar, bukan teks.
 
 ![layar awal Citrus OS](img/vm-ui.png)
 
+## Sentuh, keyboard layar, dan terminal
+
+`citrus-ui` membaca `/dev/input/event*` langsung (evdev, tanpa libinput) dan
+mendukung dua jenis perangkat: touchscreen absolut (`ABS_MT_POSITION_X/Y`,
+`ABS_X/Y`, `BTN_TOUCH`/`BTN_LEFT`) dan keyboard USB biasa (`KEY_*`). Di VM,
+kernel Debian tidak punya `CONFIG_UEVENT_HELPER`, jadi node `/dev/input/eventN`
+untuk perangkat uji dibuat manual dari sysfs oleh `citrus-ui --tap`; modul
+`evdev` dan `uinput` ikut dimuat `/vmpre` (di HP keduanya menyatu di kernel).
+
+`--tap` tidak menebak waktu. Setelah membuat perangkat `uinput`, ia menunggu
+`/run/citrus-ui.state` menunjukkan `inputseq` naik (UI sudah membuka
+`/dev/input/eventN` perangkat itu), baru mengirim event; perangkat ditahan
+hidup sampai `taps` di state ikut naik, karena event yang dikirim sebelum fd
+dibuka hilang dan event yang masih antre bisa terbuang saat perangkat
+di-disconnect. Batas tunggu 30 detik per langkah, dan `--tap` keluar non-nol
+kalau UI tidak memprosesnya.
+
+Alur yang diuji `vmtest` (resolusi VM 1280x800, skala `S=3`):
+
+| Aksi | Koordinat | Bukti |
+|---|---|---|
+| Tap tile WADAH di dock kiri | 69,334 | `/run/citrus-ui.state` → `view=terminal title=WADAH term=alive` |
+| Tap tombol SPASI keyboard layar | 685,771 | `keys=1` (PTY bash menerima karakter) |
+| Tap KEMBALI | 1202,13 | `view=desktop` |
+| Tap tile SETELAN | 69,459 | `view=settings` |
+
+`ui_write_state()` menulis ringkasan ke `/run/citrus-ui.state`; file itu hanya
+alat bantu uji, bukan pengganti screenshot. Terminal di dalam UI adalah PTY
+sungguhan (`bash --norc -i`) dengan emulator ANSI sederhana; `docker`/`podman`
+di dalamnya menjalankan perintah yang sama seperti lewat SSH. Keyboard layar
+memiliki baris QWERTY + simbol (`?123`), SHIFT, CTRL, TAB, SPASI, ENTER,
+HAPUS.
+
 ## Apa yang dicetak service uji
 
 Service `vmtest` (hanya ada di VM, lihat `os/vm/vmtest/run`) mencetak ke console
@@ -108,24 +142,43 @@ hostname: citrusos
 pid1    : s6-svscan
 rootfs  : /dev/vda1[/citrus/rootfs] ext4
 services: chargeguard sshd ui vmnet vmtest wifi
-docker  : ...
-podman  : podman version ...
+docker  : podman version 4.3.1
+podman  : podman version 4.3.1
+storage : overlay
 net     : eth0=10.0.2.15/24
 fb      : /dev/fb0
 sshd    : LISTEN
 cgroup  : cgroup@/sys/fs/cgroup/cpu cgroup@/sys/fs/cgroup/memory ...
 CITRUS-VM-FB0
 CITRUS-UI-OK
---- uji container (podman) ---
+CITRUS-UI-DUMP-OK (3072016 byte)
+--- uji sentuh + keyboard layar ---
+CITRUS-TOUCH-TERM-OK
+CITRUS-KEYBOARD-OK
+CITRUS-TOUCH-BACK-OK
+CITRUS-TOUCH-SETELAN-OK
+--- uji container (podman, network=host) ---
 CITRUS-CONTAINER-OK
 --- uji shim docker ---
 CITRUS-DOCKER-SHIM-OK
+--- uji volume tetap ---
+CITRUS-VOLUME-OK
+--- uji build image ---
+CITRUS-BUILD-OK
+CITRUS-BUILD-RUN-OK
 ########## CITRUS-VM-SELESAI ##########
 ```
 
 `scripts/28-vm-os.sh` membaca log itu dan mencetak tabel OK/GAGAL, sehingga satu
 perintah menjawab: initramfs jalan? rootfs ter-mount? s6 hidup? sshd listen?
-podman bisa menarik dan menjalankan image?
+podman bisa menarik image, menyimpan data di volume, dan membangun image
+sendiri (`docker build` → shim → `podman build` → buildah)?
+
+Uji `docker build` memakai `--network host` (opsi ini diteruskan shim ke
+`podman build`) karena buildah di kernel VM generik gagal membuat bridge CNI
+tanpa modul netfilter. Marker `CITRUS-BUILD-RUN-OK` berasal dari container hasil
+build yang dijalankan, jadi tidak bisa tertipu oleh baris perintah `RUN` di
+log build yang gagal.
 
 ## SSH dari host
 
@@ -137,6 +190,11 @@ ssh -p 56326 -i ~/.ssh/id_ed25519_poco root@127.0.0.1
 ```
 
 Jadi bug di service bisa dijelajahi interaktif, bukan cuma dari log.
+
+`scripts/28-vm-os.sh` tidak berhenti di "sshd listen": selama QEMU hidup ia
+mencoba login sungguhan dengan kunci itu (`BatchMode`, `uname -sr` +
+`/etc/hostname`) dan menandai `CITRUS-SSH-OK`. Jadi tabel kesimpulan membedakan
+"socket ada" dari "bisa dipakai".
 
 ## Kernel VM
 
@@ -155,6 +213,7 @@ virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci
 virtio_blk crc32c_generic jbd2 mbcache crc16 ext4
 failover net_failover virtio_net
 overlay fuse
+evdev uinput
 drm drm_kms_helper drm_shmem_helper virtio_dma_buf virtio-gpu
 ```
 

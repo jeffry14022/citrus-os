@@ -68,10 +68,18 @@ for k in want:
 PY
 
 step "Build kernel dengan clang 10 (fbdev + VT + fbcon)"
+CT="${CT:-kbuilder}"
+# Logo boot: ganti Tux dengan jeruk Citrus. Tanpa ini layar paling awal
+# (sebelum initramfs jalan) masih menampilkan logo Linux.
+step "Pasang logo boot Citrus (pengganti Tux di kernel)"
+python3 "$(dirname "$0")/make-logo.py" "$BUILD_DIR/kernel/logo-citrus.ppm"
+docker cp "$BUILD_DIR/kernel/logo-citrus.ppm" \
+  "$CT:/k/drivers/video/logo/logo_linux_clut224.ppm" \
+  || die "gagal menyalin logo ke container kernel"
+
 BASE_CFG="$CFG" OUT="$OUT" bash "$(dirname "$0")/build-clang.sh" || exit $?
 
 step "Periksa hasil: driver fbdev benar-benar ikut dibangun"
-CT="${CT:-kbuilder}"
 if docker exec "$CT" test -f /k/techpack/display/msm/msm_fbdev.o; then
   c_green "  msm_fbdev.o ada (node framebuffer akan dibuat)"
 else

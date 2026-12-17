@@ -92,6 +92,21 @@ mknod /dev/fuse    c 10 229 2>/dev/null
 chmod 666 /dev/net/tun /dev/fuse 2>/dev/null
 chmod 666 /dev/null /dev/zero /dev/full /dev/random /dev/urandom /dev/tty /dev/ptmx 2>/dev/null
 
+# Framebuffer untuk layar boot (citrus-ui --boot). Di HP driver msm_drm sudah
+# menyatu di kernel; di QEMU modul virtio-gpu dimuat /vmpre sebelum /init.
+# Tanpa devtmpfs node-nya tidak muncul sendiri, jadi dibuat dari sysfs.
+if [ -r /sys/class/graphics/fb0/dev ]; then
+  _fb=$(cat /sys/class/graphics/fb0/dev)
+  mknod /dev/fb0 c "${_fb%%:*}" "${_fb##*:}" 2>/dev/null
+  chmod 666 /dev/fb0 2>/dev/null
+fi
+splash() {
+  [ -x /bin/citrus-ui ] || return 0
+  { [ -c /dev/fb0 ] || [ -c /dev/graphics/fb0 ]; } || return 0
+  /bin/citrus-ui --boot "$1" "$2" >/dev/null 2>&1 || true
+}
+splash "MENYALAKAN SISTEM" 10
+
 mount -t devpts devpts /dev/pts
 mount -t tmpfs -o size=256m tmpfs /dev/shm
 
@@ -145,10 +160,12 @@ MODEM=$(part modem || true)
 # Modul Wi-Fi TIDAK dimuat di sini; firmware baru ada setelah rootfs aktif.
 mount -t f2fs -o rw "$USERDATA" /mnt 2>/dev/null || \
   mount -t ext4 -o rw "$USERDATA" /mnt || die "gagal mount userdata (pernah di-fastboot -w?)"
+splash "MEMUAT ROOTFS" 35
 
 ROOT=/mnt/citrus/rootfs
 [ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
 log "rootfs ditemukan: $ROOT"
+splash "MENYIAPKAN LAYANAN" 65
 
 # --- 5. switch_root ----------------------------------------------------------
 # busybox switch_root hanya meng-overmount "/". Setiap mount yang harus hidup
@@ -181,4 +198,5 @@ fi
 
 log "switch_root ke Citrus OS"
 jejak "switch_root ke Citrus OS"
+splash "MENJALANKAN CITRUS OS" 90
 exec $BB switch_root /newroot /sbin/init

@@ -42,6 +42,32 @@ step "Jaringan"
 step "Baterai (chargeguard)"
 "${SSH[@]}" 'for f in capacity status input_suspend; do p=/sys/class/power_supply/battery/$f; [ -r "$p" ] && echo "  $f = $(cat "$p")"; done' 2>/dev/null
 
+step "Layar"
+"${SSH[@]}" 'for p in /dev/fb0 /dev/graphics/fb0; do [ -c "$p" ] && echo "  node  : $p"; done
+echo "  geometry : $(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || echo -) $(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null)bpp"
+echo "  service  : $(s6-svstat /etc/s6/services/ui 2>/dev/null || echo "-")"
+echo "  input    : $(ls /dev/input/event* 2>/dev/null | tr '\n' ' ')$(ls /dev/uinput 2>/dev/null | tr '\n' ' ')"
+echo "  state    : $(tr "\n" " " < /run/citrus-ui.state 2>/dev/null || echo -)"'
+# Kontrol jarak jauh tanpa adb: `citrus-ui --tap X Y` menyentuh layar lewat
+# /dev/uinput. Contoh dari Mac:
+#   ssh root@IP '/usr/local/bin/citrus-ui --tap 69 459'
+# Kalau tidak yakin koordinat, buka SETELAN lalu tap di layar untuk melihat
+# koordinat terakhir di layar dan di /run/citrus-ui.state.
+# Foto layar lewat SSH: citrus-ui menulis isi framebuffer ke PPM, host
+# mengubahnya jadi PNG. Ini jalur "lihat layar" saat adb tidak tersedia.
+if "${SSH[@]}" '/usr/local/bin/citrus-ui --dump /tmp/citrus-screen.ppm' >/dev/null 2>&1; then
+  mkdir -p "$BUILD_DIR"
+  if "${SSH[@]}" 'cat /tmp/citrus-screen.ppm' > "$BUILD_DIR/phone-screen.ppm" 2>/dev/null; then
+    if python3 "$(dirname "$0")/../scripts/ppm2png.py" --scale 2 \
+         "$BUILD_DIR/phone-screen.ppm" >/dev/null 2>&1; then
+      echo "  foto     : $BUILD_DIR/phone-screen.png"
+    fi
+  fi
+  "${SSH[@]}" 'rm -f /tmp/citrus-screen.ppm' >/dev/null 2>&1 || true
+else
+  echo "  foto     : tidak bisa (framebuffer belum ada)"
+fi
+
 step "Container"
 "${SSH[@]}" 'command -v podman >/dev/null && echo "  podman : $(podman --version)" || echo "  podman : TIDAK ADA"
 command -v docker >/dev/null && echo "  docker : shim -> $(readlink -f "$(command -v docker)")" || echo "  docker : belum ada"'

@@ -33,13 +33,17 @@ step "Build initramfs Citrus OS (busybox statis, Docker)"
 mkdir -p "$IR"
 docker run --rm --platform linux/arm64 \
   -v "$(cd "$(dirname "$0")/initramfs" && pwd)":/src:ro \
+  -v "$(cd "$(dirname "$0")/ui" && pwd)":/ui:ro \
   -v "$IR":/out debian:bookworm bash -c '
 set -e
 apt-get update -qq >/dev/null
-apt-get install -y -qq busybox-static cpio >/dev/null
+apt-get install -y -qq busybox-static cpio gcc libc6-dev >/dev/null
 rm -rf /ir && mkdir -p /ir/bin /ir/sbin /ir/proc /ir/sys /ir/dev /ir/tmp /ir/run /ir/mnt /ir/newroot
 cp /src/init /ir/init
 cp /bin/busybox /ir/bin/busybox
+# Layar boot ada di initramfs: binary statis yang sama dengan desktop, jadi
+# logo + bilah progres sudah tampil sebelum rootfs siap.
+gcc -O2 -static -s -o /ir/bin/citrus-ui /ui/citrus-ui.c
 /ir/bin/busybox --install -s /ir/bin
 # PENTING: --install membuat symlink ABSOLUT ke /ir/bin/busybox (path build).
 # Di HP initramfs diekstrak ke /, jadi semua applet (mount, sed, dd) gagal
@@ -49,7 +53,7 @@ for a in *; do
   [ -L "$a" ] && ln -sfn busybox "$a"
 done
 cd /ir
-chmod +x /ir/init /ir/bin/busybox
+chmod +x /ir/init /ir/bin/busybox /ir/bin/citrus-ui
 find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
 '
 printf '  initramfs: %s\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"

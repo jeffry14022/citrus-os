@@ -58,6 +58,22 @@ The screen is not decoration: it is the fastest way to see that init found
 `userdata`, `switch_root` worked, sshd listens, and podman is installed —
 without a serial cable or adb.
 
+It is also **usable**: `citrus-ui` reads touchscreens (and USB keyboards)
+directly from Linux evdev, no X/Wayland/libinput involved. Tap **WADAH** or
+**TERMINAL** on the dock and a real bash PTY opens with an on-screen QWERTY
+keyboard — type `docker ps`, `podman ps`, anything you could type over SSH.
+**SETELAN** shows the touch device list and last tap coordinates for
+calibration; `citrus-ui --tap X Y` lets you drive the screen over SSH.
+
+![Terminal + on-screen keyboard in QEMU](docs/img/vm-term.png)
+
+| Phone layout — terminal + keyboard | Phone layout — touch diagnostics |
+|---|---|
+| ![Phone terminal](docs/img/ui-term-hp.png) | ![Phone settings](docs/img/ui-settings-hp.png) |
+
+(The two phone-size images are rendered from the same `citrus-ui.c` with
+`make ui-preview`; the VM image is a real QEMU `screendump`.)
+
 ## Why this device
 
 - Cheap, plentiful, and repairable — a spare phone is the ideal server board.
@@ -109,7 +125,7 @@ Checked directly on the phone, not assumed from a spec sheet:
 | Display | `/dev/dri/card0` (`msm_drm`, `qcom,sde-kms`) | a Wayland compositor can modeset without Android |
 | GPU | `/dev/kgsl-3d0` | Adreno works via kgsl, not DRM — accelerated GL needs libhybris |
 | Cameras | `/dev/video0,1,2,32,33` | V4L2 devices are exposed |
-| Touch / buttons | `/dev/input/event0..5` | usable directly |
+| Touch / buttons | `/dev/input/event0..5` | usable directly; `citrus-ui` reads evdev touch + keyboard, with on-screen keyboard and terminal apps |
 | Modem | `/dev/smd7,8,11`, `/dev/rmnet_ctrl` | QMI path exists; calls/SMS need a RIL stack |
 
 ## Known walls (and how they were broken)
@@ -147,7 +163,7 @@ Checked directly on the phone, not assumed from a spec sheet:
 1. ✅ Custom kernel builds with `BINFMT_MISC`, `PID_NS`, `IPC_NS`, `SYSVIPC`, `CGROUP_PIDS`.
 2. ⬜ Flash it, confirm Wi-Fi / SSH / battery guard survive.
 3. ⬜ Boot straight into Citrus OS: own initramfs `init`, own Debian-based rootfs, Android UI never starts.
-4. 🚧 Minimal desktop: `citrus-ui` paints state straight into the framebuffer and is proven in QEMU (`make vm`); the phone panel needs the fbdev/VT/fbcon kernel (`make kernel-layar`, see `docs/11-layar-hp.md`).
+4. 🚧 Minimal desktop: `citrus-ui` paints state straight into the framebuffer, with touchscreen/evdev input, an on-screen keyboard, a real bash PTY terminal, and `docker`/`podman` access — all proven end-to-end in QEMU (`make vm`). The phone panel still needs the fbdev/VT/fbcon kernel flashed (`make kernel-layar`, see `docs/11-layar-hp.md`).
 5. ⬜ Camera capture over V4L2.
 6. ⬜ Modem: QMI data as a backup uplink, then SMS/calls.
 

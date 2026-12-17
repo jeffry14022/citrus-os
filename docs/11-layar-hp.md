@@ -68,11 +68,95 @@ Skrip tidak berhenti pada "build selesai": ia memeriksa
 `CONFIG_FRAMEBUFFER_CONSOLE=y` ada di config hasil. Tanpa dua bukti itu, image
 tidak layak di-flash.
 
+## Dari layar boot sampai desktop
+
+Tampilan Citrus dibagi tiga lapis, semuanya memakai palet yang sama (hijau
+daun + oranye buah) dan logo lingkaran yang sama:
+
+| Lapis | Siapa yang menggambar | Kapan |
+|---|---|---|
+| Logo boot kernel | `drivers/video/logo/logo_linux_clut224.ppm` diganti logo Citrus oleh `scripts/kernel/make-logo.py` (dipasang `build-layar.sh`) | begitu fbcon siap, sebelum initramfs |
+| Splash boot | `citrus-ui --boot "TAHAP" PERSEN` dipanggil `/init` di initramfs (`MENYALAKAN SISTEM` 10%, `MEMUAT ROOTFS` 35%, `MENYIAPKAN LAYANAN` 65%, `MENJALANKAN CITRUS OS` 90%) | rootfs disiapkan |
+| Desktop | service s6 `ui`: `citrus-ui` (tanpa `--boot`) | setelah rootfs aktif |
+
+Desktopnya bukan GNOME/Ubuntu: ini **desktop Citrus di framebuffer** — bilah atas
+(logo, nama host, jam, baterai), dock (Terminal, Berkas, Wadah, Setelan), kartu
+SISTEM (host, kernel, IP, uptime) + LAYANAN (SSH, s6, podman, jumlah container
+jalan), kartu KONSOL berisi perintah yang siap diketik, dan status bawah.
+Tata letak menyesuaikan: 1280x800 (VM) memakai dock samping + dua kartu
+berdampingan; 1080x2340 (HP) memakai dock bawah + kartu bertumpuk, teks
+dipotong rapi dengan `..` daripada menabrak.
+
+Aplikasi di dock bukan tombol hiasan:
+
+- **TERMINAL** membuka PTY `bash --norc -i` di dalam layar (emulator ANSI
+  sederhana; cukup untuk `ls`, `docker ps`, `podman`, `htop` tidak).
+- **BERKAS** membuka terminal lalu menjalankan `ls -la /`.
+- **WADAH** membuka terminal lalu menjalankan `docker ps -a` + `docker images`
+  — shim `docker` yang sama dengan lewat SSH.
+- **SETELAN** menampilkan host, kernel, IP, status SSH, versi podman, daftar
+  perangkat sentuh yang terbaca, koordinat tap terakhir, dan jumlah tap; tap di
+  mana saja di layar SETELAN memperbarui koordinat (berguna untuk kalibrasi
+  tanpa adb).
+
+Keyboard layar muncul di bagian bawah layar setiap kali terminal terbuka:
+QWERTY + baris angka, tombol `?123` untuk simbol, SHIFT, CTRL, TAB, SPASI,
+ENTER, HAPUS, dan tombol KEMBALI di kanan atas. Keyboard USB fisik yang dicolok
+ke HP juga dibaca sebagai `KEY_*` selama layar terminal aktif.
+
+Sentuh dibaca langsung dari `/dev/input/event*` dengan `evdev` (bukan
+libinput/Wayland): perangkat dengan sumbu absolut + `BTN_TOUCH`/`BTN_LEFT`
+dianggap touchscreen, perangkat dengan `KEY_A`/`KEY_ENTER` dianggap keyboard.
+Jika arah sumbu touchscreen HP ternyata terbalik/tertukar, buat
+`/etc/citrus-touch.conf` berisi kombinasi kata `swap`, `invx`, `invy` (satu per
+baris), lalu restart service `ui`. Tanpa file itu, sumbu panjang/lebar
+diselaraskan otomatis dengan orientasi framebuffer. Driver di kernel layar
+(`build/kernel-fb/Image`) memuat `CONFIG_TOUCHSCREEN_NT36672A=y` (cocok dengan
+node `novatek,NVT-ts-spi` di dtbo aktif); `focaltech,fts` juga ada di dtbo
+yang sama tetapi driver-nya belum disertakan — kalau panel HP ternyata memakai
+FocalTech, tambahkan `CONFIG_TOUCHSCREEN_FTS=y`.
+
+Kontrol jarak jauh tanpa menyentuh layar (dan tanpa adb) bisa memakai perangkat
+`uinput` yang sama dengan uji VM:
+
+```bash
+ssh root@IP '/usr/local/bin/citrus-ui --tap X Y'   # contoh: 69 459 -> SETELAN di VM
+cat /run/citrus-ui.state                            # view, title, taps, keys, last, inputseq
+```
+
+`--tap` membuat perangkat `uinput`, menunggu UI membukanya (`inputseq` di state
+naik), mengirim satu tap, lalu menunggu `taps` naik sebelum keluar — jadi
+perintah SSH baru selesai setelah UI benar-benar memproses tap (atau gagal
+dengan pesan setelah 30 detik). Semua tap di VM (`make vm`) diuji end-to-end:
+buka WADAH, tekan SPASI di keyboard layar, kembali ke desktop, buka SETELAN,
+lalu kembali ke terminal supaya screenshot akhir memperlihatkan terminal +
+keyboard.
+
+Desain dan ketiga mode layar bisa diiterasi tanpa QEMU:
+
+```bash
+make ui-preview
+# hasil di build/preview/:
+#   desktop-{vm,hp}.png  boot-{vm,hp}.png
+#   term-{vm,hp}.png     (terminal + keyboard layar)
+#   settings-{vm,hp}.png (layar SETELAN & uji sentuh)
+```
+
+`os/ui/preview.c` mengkompilasi `citrus-ui.c` yang sama lalu menggambar ke
+buffer memori; angka dan tata letak yang dipakai identik dengan yang nanti
+tampil di VM/HP.
+
 ## Urutan uji di HP (dari risiko paling kecil)
 
 1. **Kernel stok + initramfs Citrus** — `make os-image-stok`.
    Membuktikan initramfs, `/citrus/rootfs`, s6, sshd, dan podman hidup di HP.
    Layar boleh tetap di logo; yang dinilai adalah SSH + `make os-verify`.
+   `os/verify.sh` sekarang juga mencoba **memfoto layar lewat SSH**:
+   `citrus-ui --dump /tmp/citrus-screen.ppm`, PPM ditarik ke Mac, lalu jadi
+   `build/phone-screen.png`. Jadi walau layar gelap, isi framebuffer (kalau ada)
+   tetap bisa dilihat. `os/verify.sh` juga mencetak node `/dev/input/event*`,
+   `/dev/uinput`, dan isi `/run/citrus-ui.state` (view/tap terakhir) sehingga
+   sentuh bisa didiagnosis dari Mac walau layar belum terlihat.
 2. **Kernel layar + initramfs Citrus** — `make kernel-layar`, lalu
    `IMAGE=build/kernel-layar/Image bash os/build-bootimg.sh`.
    Kalau layar menyala: log kernel, lalu panel Citrus OS (host, IP, SSH, s6,

@@ -45,10 +45,65 @@ if [ -c /dev/fb0 ] || [ -c /dev/graphics/fb0 ]; then
   else
     echo "citrus-ui: GAGAL menggambar"
   fi
+  # Bukti bahwa layar bisa "difoto" lewat perangkat lunak (bukan monitor QEMU):
+  # cara yang sama dipakai os/verify.sh untuk melihat layar HP lewat SSH.
+  if /usr/local/bin/citrus-ui --dump /tmp/ui.ppm 2>/dev/null &&
+     [ "$(head -c 2 /tmp/ui.ppm)" = "P6" ]; then
+    echo "CITRUS-UI-DUMP-OK ($(wc -c < /tmp/ui.ppm) byte)"
+  else
+    echo "citrus-ui: GAGAL dump layar"
+  fi
   echo "ui      : $(pgrep -f citrus-ui | tr '\n' ' ')"
 else
   echo "fb      : TIDAK ADA (driver grafis tidak termuat)"
 fi
+
+# --- sentuh + keyboard layar --------------------------------------------------
+# Koordinat mengikuti layout 1280x800 (S=3): tile WADAH di dock kiri, tombol
+# SPASI baris bawah keyboard, KEMBALI di kanan atas, SETELAN tile ke-4.
+# `citrus-ui --tap` membuat perangkat uinput; UI yang berjalan membacanya lewat
+# evdev. State file membuktikan tap/keyboard diproses, bukan hanya tergambar.
+tap_ui() {
+  out=$(/usr/local/bin/citrus-ui --tap "$@" 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "tap gagal ($rc): $out"
+  fi
+  sleep 1
+}
+state() {
+  tr '\n' ' ' < /run/citrus-ui.state 2>/dev/null
+}
+echo "--- uji sentuh + keyboard layar ---"
+: > /run/citrus-ui.debug
+i=0
+while [ "$i" -lt 10 ] && [ ! -s /run/citrus-ui.state ]; do sleep 1; i=$((i + 1)); done
+echo "ui state: $(state)"
+if tap_ui 69 334 && state | grep -q 'view=terminal' &&
+   state | grep -q 'title=WADAH'; then
+  echo "CITRUS-TOUCH-TERM-OK"
+else
+  echo "CITRUS-TOUCH-TERM-GAGAL: $(state)"
+fi
+if tap_ui 685 771 && state | grep -q 'keys=1'; then
+  echo "CITRUS-KEYBOARD-OK"
+else
+  echo "CITRUS-KEYBOARD-GAGAL: $(state)"
+fi
+if tap_ui 1202 13 && state | grep -q 'view=desktop'; then
+  echo "CITRUS-TOUCH-BACK-OK"
+else
+  echo "CITRUS-TOUCH-BACK-GAGAL: $(state)"
+fi
+if tap_ui 69 459 && state | grep -q 'view=settings'; then
+  echo "CITRUS-TOUCH-SETELAN-OK"
+else
+  echo "CITRUS-TOUCH-SETELAN-GAGAL: $(state)"
+fi
+# Kembali ke terminal WADAH supaya tangkapan layar akhir memperlihatkan
+# terminal + keyboard layar.
+tap_ui 1202 13
+tap_ui 69 334
 
 # Uji inti container: crun + namespace + overlayfs + cgroup. Jaringan host
 # dipakai supaya hasilnya tidak bergantung pada modul netfilter kernel VM
@@ -60,6 +115,31 @@ echo "--- uji container (podman, network=host) ---"
 echo "--- uji shim docker ---"
 /bin/busybox timeout 120 docker run --rm --network=host \
   docker.io/library/busybox:latest echo CITRUS-DOCKER-SHIM-OK 2>&1 | tail -4
+
+# Data yang harus tetap ada setelah container mati. Ini yang dipakai nanti untuk
+# database/konfigurasi MT5: container boleh dibuang, volume tidak.
+echo "--- uji volume tetap ---"
+/bin/busybox timeout 120 podman volume create citrusvol >/dev/null 2>&1
+/bin/busybox timeout 180 podman run --rm --network=host -v citrusvol:/d \
+  docker.io/library/busybox:latest sh -c 'echo CITRUS-VOLUME-OK > /d/mark; cat /d/mark' \
+  2>&1 | tail -2
+/bin/busybox timeout 60 podman volume rm -f citrusvol >/dev/null 2>&1
+
+# `docker build` -> shim -> `podman build` -> buildah. Tanpa buildah, perintah
+# ini gagal; jadi uji ini sekaligus menjaga paket buildah tetap ada di rootfs.
+echo "--- uji build image ---"
+rm -rf /tmp/ujibuild && mkdir -p /tmp/ujibuild
+# --network host: buildah tidak boleh mencoba membuat bridge CNI di kernel VM
+# generik (veth/bridge ada, tapi CNI bridge butuh netfilter yang tidak dimuat).
+printf 'FROM docker.io/library/busybox:latest\nRUN echo CITRUS-BUILD-RUN-OK > /mark\nCMD ["cat", "/mark"]\n' \
+  >/tmp/ujibuild/Containerfile
+if /bin/busybox timeout 420 docker build --network host -q -t citrus-uji /tmp/ujibuild >/tmp/ujibuild.log 2>&1; then
+  echo "CITRUS-BUILD-OK"
+else
+  echo "build gagal:"; tail -3 /tmp/ujibuild.log
+fi
+/bin/busybox timeout 120 podman run --rm --network=host citrus-uji 2>&1 | tail -2
+/bin/busybox timeout 60 podman rmi -f citrus-uji >/dev/null 2>&1
 
 # Informasi saja: jaringan container default butuh modul bridge/veth/netfilter.
 echo "--- info: jaringan container default ---"

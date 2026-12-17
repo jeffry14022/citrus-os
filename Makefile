@@ -95,6 +95,9 @@ vm: ## Uji lapisan OS di QEMU + tangkapan layar (boot -> s6 -> sshd -> podman ->
 vm-disk: ## Rakit ulang disk uji QEMU (setelah rootfs berubah)
 	@bash scripts/28-vm-os.sh --rebuild --disk-only
 
+ui-preview: ## Render pratinjau desktop, boot, terminal+keyboard, setelan (PNG) tanpa QEMU
+	@bash scripts/ui-preview.sh
+
 backup: ## Backup rootfs ke /sdcard lalu tarik ke Mac
 	@bash scripts/50-backup.sh
 
