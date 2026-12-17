@@ -4,8 +4,9 @@
 #   bash os/build.sh                 # hasil: build/os/rootfs.tar.gz
 #   WIFI_SSID=rumah WIFI_PASS=rahasia bash os/build.sh
 #
-# Rootfs ini dipakai oleh initramfs Citrus OS (os/initramfs/init) di
-# /data/citrus/rootfs. Tidak ada systemd; init = s6-svscan.
+# Rootfs ini dipakai os/mkimage.sh untuk membuat ext4 partisi logical `system`
+# (build/os/system-citrus.img), yang di-mount initramfs Citrus OS sebagai `/`.
+# Tidak ada systemd; init = s6-svscan.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
@@ -191,4 +192,4 @@ docker stop "$IMG" >/dev/null 2>&1 || true
 
 printf '\n  rootfs : %s (%s)\n' "$OUT" "$(du -h "$OUT" | cut -f1)"
 printf '  isi    : %s file\n' "$(tar tzf "$OUT" | wc -l | tr -d ' ')"
-printf '\nDeploy ke HP:\n  bash os/deploy.sh\n'
+printf '\nLangkah berikutnya:\n  make os-rootfsimg   # image logical system (/)\n  make vm             # uji QEMU (GPT Poco M3 + super LP)\n  make os-flash       # flash system + boot ke HP (userdata utuh)\n'

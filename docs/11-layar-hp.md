@@ -148,9 +148,25 @@ tampil di VM/HP.
 
 ## Urutan uji di HP (dari risiko paling kecil)
 
-1. **Kernel stok + initramfs Citrus** — `make os-image-stok`.
-   Membuktikan initramfs, `/citrus/rootfs`, s6, sshd, dan podman hidup di HP.
-   Layar boleh tetap di logo; yang dinilai adalah SSH + `make os-verify`.
+Rootfs Citrus sekarang ada di **logical `system` di dalam `super`**, bukan di
+`userdata`. Jadi sebelum initramfs Citrus bisa boot, logical `system` harus
+sudah diisi `build/os/system-citrus.sparse.img` lewat fastbootd:
+
+```bash
+make os-rootfsimg
+bash os/flash.sh                 # system (fastbootd) dulu, lalu boot; userdata utuh
+```
+
+`os/flash.sh` sengaja menulis logical `system` lebih dulu: kalau fastbootd tidak
+tersedia, skrip berhenti sebelum `boot` ditulis dan Android stok tetap bisa
+boot. Jalur fastbootd + kernel 4.19 asli ini **belum diuji di HP**; jangan
+dijalankan sebelum user siap dan backup/pemulihan ROM sudah tersedia.
+
+1. **Kernel stok + initramfs Citrus** — `BOOT_IMG=build/os/boot-citrusos-stock.img bash os/flash.sh --boot-only`
+   (setelah logical `system` diisi lewat `os/flash.sh`). Membuktikan initramfs
+   memetakan logical `system` di `super` lewat `dm-linear`, rootfs `/`, s6,
+   sshd, dan podman hidup di HP. Layar boleh tetap di logo; yang dinilai adalah
+   SSH + `make os-verify`.
    `os/verify.sh` sekarang juga mencoba **memfoto layar lewat SSH**:
    `citrus-ui --dump /tmp/citrus-screen.ppm`, PPM ditarik ke Mac, lalu jadi
    `build/phone-screen.png`. Jadi walau layar gelap, isi framebuffer (kalau ada)
@@ -158,7 +174,8 @@ tampil di VM/HP.
    `/dev/uinput`, dan isi `/run/citrus-ui.state` (view/tap terakhir) sehingga
    sentuh bisa didiagnosis dari Mac walau layar belum terlihat.
 2. **Kernel layar + initramfs Citrus** — `make kernel-layar`, lalu
-   `IMAGE=build/kernel-layar/Image bash os/build-bootimg.sh`.
+   `IMAGE="$PWD/build/kernel-layar/Image" OUT_IMG="$PWD/build/os/boot-layar.img" bash os/build-bootimg.sh`,
+   lalu `bash os/flash.sh --boot-only`.
    Kalau layar menyala: log kernel, lalu panel Citrus OS (host, IP, SSH, s6,
    podman, uptime) persis seperti screenshot QEMU.
 3. Kalau boot tetapi layar gelap: kernel hidup (cek SSH), berarti masalahnya di
@@ -168,15 +185,26 @@ tampil di VM/HP.
 
 ## Rollback
 
-Semua uji di atas hanya menyentuh partisi `boot`:
+Skema baru menyentuh dua tempat: partisi fisik `boot` dan logical `system` di
+dalam `super`. **`userdata` tidak disentuh**, jadi data Android tidak hilang.
+Rollback penuh ke Android:
 
 ```bash
+# 1. boot stok/Magisk (kalau masih bisa masuk fastboot)
 bash scripts/13-flash-boot.sh build/stock/magisk_patched-bootstrap.img
+# 2. logical system stok lewat fastbootd/ROM resmi, atau flash ROM penuh
+#    (lihat docs/06-rollback.md; jangan flash ROM lebih lama dari anti-rollback)
 ```
 
-`userdata` (Citrus OS) tidak disentuh, jadi tidak ada yang perlu di-download
-ulang. Kalau layar mati total dan fastboot tidak muncul, tahan **Vol Down +
-Power ±12 detik** — kombinasi yang sudah terbukti di perangkat ini.
+Kalau hanya ingin mengembalikan `boot` Citrus setelah rootfs sudah ada di
+logical `system` (mis. kembali ke kernel layar lain yang sudah teruji):
+
+```bash
+bash os/flash.sh --boot-only
+```
+
+Kalau layar mati total dan fastboot tidak muncul, tahan **Vol Down + Power ±12
+detik** — kombinasi yang sudah terbukti di perangkat ini.
 
 ## Batas kejujuran
 

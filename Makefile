@@ -68,7 +68,7 @@ containers: ## Pasang Podman/crun + shim `docker` di chroot
 os: ## Build rootfs Citrus OS (Debian minimal) -> build/dist/citrus-os-rootfs.tar.gz
 	@bash os/build.sh
 
-os-deploy: ## Kirim rootfs Citrus OS ke HP
+os-deploy: ## DEPRECATED (v1): kirim rootfs ke /data lewat su/Magisk
 	@bash os/deploy.sh
 
 os-image: ## Bikin boot.img Citrus OS (kernel + initramfs kita), tanpa HP
@@ -80,10 +80,10 @@ os-image-stok: ## boot.img Citrus OS dengan kernel STOK (initramfs + layar diuji
 os-vendor: ## Ambil modul + firmware Wi-Fi dari HP (perlu Android hidup)
 	@bash os/fetch-vendor.sh
 
-os-rootfsimg: ## Bikin image userdata berisi /citrus/rootfs (untuk fastboot)
+os-rootfsimg: ## Bikin image logical system berisi rootfs Citrus (/) untuk fastbootd
 	@bash os/mkimage.sh
 
-os-flash: ## Flash Citrus OS ke HP (userdata + boot), reboot
+os-flash: ## Flash Citrus OS ke HP (logical system + boot), userdata utuh
 	@bash os/flash.sh $(ARGS)
 
 os-verify: ## Cek Citrus OS lewat SSH (kernel, s6, wifi, container)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Kirim rootfs Citrus OS ke HP.
+# DEPRECATED (v1 chroot): kirim rootfs Citrus OS ke /data lewat su/Magisk.
+# Untuk boot Citrus v2 (logical `system`), pakai os/mkimage.sh + os/flash.sh.
 #
 #   bash os/deploy.sh              # ke /data/citrus/rootfs (butuh su/Magisk)
 #   DEST=/mnt/media_rw/XXXX bash os/deploy.sh   # ke SD card

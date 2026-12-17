@@ -54,9 +54,11 @@ framebuffer, and the QEMU bench (`make vm`) captures it with QEMU's
 
 ![Citrus OS screen](docs/img/vm-ui.png)
 
-The screen is not decoration: it is the fastest way to see that init found
-`userdata`, `switch_root` worked, sshd listens, and podman is installed —
-without a serial cable or adb.
+The screen is not decoration: it is the fastest way to see that init mapped
+logical `system` from `super` with device-mapper, `switch_root` worked, sshd
+listens, and podman is installed — without a serial cable or adb. The rootfs
+lives in the logical `system` partition inside `super`; Android `userdata` is
+left untouched.
 
 It is also **usable**: `citrus-ui` reads touchscreens (and USB keyboards)
 directly from Linux evdev, no X/Wayland/libinput involved. Tap **WADAH** or

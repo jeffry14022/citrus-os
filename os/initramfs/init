@@ -2,9 +2,10 @@
 # Citrus OS — initramfs init.
 #
 # Tugas: siapkan /dev (kernel ini TIDAK punya devtmpfs, jadi node dibuat
-# sendiri), cari partisi lewat sysfs, mount persist/modem, mount userdata,
-# lalu switch_root ke rootfs Citrus OS dan serahkan ke s6.
-# Tanpa Android, tanpa Magisk, tanpa systemd.
+# sendiri), cari partisi lewat sysfs, mount persist/modem, petakan partisi
+# logical `system` di dalam `super` lewat device-mapper (lpmap), lalu
+# switch_root ke rootfs Citrus OS dan serahkan ke s6.
+# Tanpa Android, tanpa Magisk, tanpa systemd. `userdata` TIDAK disentuh.
 
 export PATH=/bin:/sbin
 BB=/bin/busybox
@@ -143,9 +144,9 @@ waitpart() {
   return 1
 }
 
-USERDATA=$(waitpart userdata) || die "partisi userdata tidak ditemukan"
+SUPER=$(waitpart super) || die "partisi super tidak ditemukan"
 PERSIST=$(part persist || true)
-log "userdata=$USERDATA persist=${PERSIST:-tidak ada}"
+log "super=$SUPER persist=${PERSIST:-tidak ada}"
 
 # --- 3. modem/persist --------------------------------------------------------
 # Partisi "vendor" di Android adalah logical (dm-3 di dalam super) dan tidak
@@ -155,16 +156,25 @@ mkdir -p /persist /modem
 MODEM=$(part modem || true)
 [ -n "$MODEM" ] && { mount -t vfat -o ro "$MODEM" /modem 2>/dev/null || true; }
 
-# --- 4. userdata -> rootfs ---------------------------------------------------
-# Internal, bukan SD card. Butuh userdata tidak terenkripsi: fastboot -w.
-# Modul Wi-Fi TIDAK dimuat di sini; firmware baru ada setelah rootfs aktif.
-mount -t f2fs -o rw "$USERDATA" /mnt 2>/dev/null || \
-  mount -t ext4 -o rw "$USERDATA" /mnt || die "gagal mount userdata (pernah di-fastboot -w?)"
-splash "MEMUAT ROOTFS" 35
+# --- 4. logical system di dalam super -> rootfs ------------------------------
+# Rootfs ada di partisi logical `system` (ext4), bukan di userdata. lpmap
+# membaca LP metadata dari partisi fisik `super` lalu membuat dm-linear
+# /dev/block/mapper/system. userdata dibiarkan utuh untuk Android.
+splash "MEMETAKAN PARTISI SYSTEM" 30
+mkdir -p /dev/mapper /dev/block/mapper
+/bin/lpmap "$SUPER" system >/tmp/lpmap.log 2>&1 || {
+  log "lpmap: $(cat /tmp/lpmap.log 2>/dev/null)"
+  die "gagal memetakan partisi system dari super"
+}
+[ -b /dev/block/mapper/system ] || die "node /dev/block/mapper/system tidak muncul"
+log "system=/dev/block/mapper/system $(cat /tmp/lpmap.log 2>/dev/null)"
+splash "MEMUAT ROOTFS" 45
 
-ROOT=/mnt/citrus/rootfs
-[ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di $ROOT"
-log "rootfs ditemukan: $ROOT"
+mount -t ext4 -o rw /dev/block/mapper/system /mnt || \
+  die "gagal mount logical system (ext4 Citrus belum di-flash?)"
+ROOT=/mnt
+[ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di partisi system (/sbin/init)"
+log "rootfs ditemukan: logical system"
 splash "MENYIAPKAN LAYANAN" 65
 
 # --- 5. switch_root ----------------------------------------------------------

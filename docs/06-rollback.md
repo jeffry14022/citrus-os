@@ -1,9 +1,37 @@
 # 06 — Rollback: kembali ke Android murni
 
-Semua perubahan bersifat reversibel: satu file `boot.img` dan satu folder di `/data`.
-Tidak ada partisi sistem yang disentuh.
+Skema Citrus OS v2 sekarang menulis ke dua tempat: partisi fisik **`boot`**
+(kernel + initramfs) dan partisi **logical `system` di dalam `super`** (rootfs
+ext4 Citrus). **`userdata` tidak disentuh**, jadi data Android tidak hilang
+kecuali bisa memilih untuk menghapusnya. Keduanya bisa dikembalikan ke stok.
 
-## Level 1 — Matikan Ubuntu saja (Android tetap root)
+## Level 0 — Rollback Citrus OS v2 (boot + logical system stok)
+
+Kalau HP masih bisa masuk fastboot (tahan **Vol Down + Power ±12 detik**):
+
+```bash
+# 1. kembalikan boot stok/Magisk
+fastboot flash boot build/stock/magisk_patched-bootstrap.img
+
+# 2. pulihkan logical system stok lewat fastbootd (userspace fastboot)
+fastboot reboot fastboot
+fastboot getvar is-userspace        # harus "yes"
+fastboot flash system <system-stok.img>   # dari ROM resmi citrus
+fastboot reboot
+```
+
+Kalau `fastboot reboot fastboot` tidak masuk fastbootd (`is-userspace` bukan
+`yes`), atau ROM hanya menyediakan `super.img`/skrip fastboot penuh, pakai
+**flash ROM penuh** (MiFlash atau `flash_all`). Perlu diingat: flash ROM penuh
+biasanya menimpa/menghapus `userdata`; kalau data Android mau dipertahankan,
+cukup pulihkan `boot` + logical `system` lewat fastbootd dan jangan erase
+`userdata`. Jangan pernah flash ROM versi lebih lama dari yang terpasang
+(anti-rollback Xiaomi = brick permanen).
+
+`os/flash.sh --boot-only` hanya mengganti partisi `boot`; logical `system`
+tetap berisi rootfs Citrus sehingga Android belum tentu bisa boot tanpanya.
+
+## Level 1 — Matikan Ubuntu chroot saja (Android tetap root)
 
 ```bash
 adb shell '/debug_ramdisk/su -c /data/local/ubuntu/bin/stop.sh'
@@ -18,7 +46,7 @@ untuk membebaskan ~1,2 GB):
 adb shell '/debug_ramdisk/su -c "rm -rf /data/local/ubuntu"'
 ```
 
-## Level 2 — Cabut root, kembali ke MIUI bersih
+## Level 2 — Cabut root chroot, kembali ke MIUI bersih
 
 ```bash
 adb reboot bootloader
@@ -34,7 +62,8 @@ Verifikasi: `adb shell '/debug_ramdisk/su -c id'` harus gagal.
 ## Level 3 — Flash ulang ROM fastboot (kondisi terburuk: bootloop)
 
 1. Ambil ROM fastboot `citrus` versi **sama atau lebih baru** dari yang pernah terpasang.
-2. Ekstrak, lalu:
+2. Ekstrak, lalu (catatan: jalur ini untuk membersihkan sisa root/Magisk; untuk
+   Citrus v2 lihat Level 0):
    - **Windows**: jalankan `flash_all.bat` (via MiFlash).
    - **macOS/Linux**: jika tersedia `flash_all.sh`, jalankan:
      ```bash

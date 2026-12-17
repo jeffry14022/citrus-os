@@ -11,9 +11,10 @@ tidak bisa ditiru mesin: **binary kernel Qualcomm** dan **driver Wi-Fi**.
 
 | Bagian | Di QEMU | Keterangan |
 |---|---|---|
-| Pencarian partisi | **sama** | disk GPT dengan partisi bernama `userdata`, `cache`, `persist`; init mencari `PARTNAME=` di sysfs, persis seperti di HP |
-| Initramfs | **sama** | `os/initramfs/init` + busybox statis yang sama |
-| Rootfs | **sama** | `build/os/userdata-citrus.img` (ext4, `/citrus/rootfs`) |
+| Pencarian partisi | **sama** | GPT dengan 14 partisi fisik Poco M3 (`boot`, `dtbo`, `vbmeta`, `vbmeta_system`, `misc`, `devinfo`, `logfs`, `fsg`, `modem`, `persist`, `cache`, `metadata`, `super`, `userdata`); init mencari `PARTNAME=` di sysfs, persis seperti di HP |
+| Dynamic partitions | **sama** | partisi fisik `super` berisi geometry + metadata LP v10.2 (`scripts/make-super.py`) dengan logical `system` (3.613.609.984 B), `vendor`, `product`, `system_ext`; `lpmap` memetakan logical `system` lewat `dm-linear` |
+| Initramfs | **sama** | `os/initramfs/init` + busybox statis + `lpmap` yang sama |
+| Rootfs | **sama** | `build/os/system-citrus.img` (ext4, rootfs langsung di `/`, label `system`) di logical `system`; `userdata` tidak disentuh |
 | PID 1 / service | **sama** | `os/overlay/usr/sbin/init` → s6 → sshd, chargeguard, ui |
 | Container | **sama** | podman + crun + overlay di dalam VM |
 | Layar | **beda driver** | `/dev/fb0` dari virtio-gpu; di HP dari driver Qualcomm (program UI-nya sama) |
@@ -28,11 +29,22 @@ kernel / DTB / cmdline.
 ## Pemakaian
 
 ```bash
+make os-rootfsimg                     # image logical system (ext4 + sparse)
 bash scripts/28-vm-os.sh              # boot, uji, matikan sendiri
 bash scripts/28-vm-os.sh --rebuild    # rakit ulang disk VM (setelah rootfs baru)
 bash scripts/28-vm-os.sh --disk-only  # hanya rakit disk, tidak boot
 WAIT=900 bash scripts/28-vm-os.sh     # batas waktu boot
 ```
+
+Disk VM dirakit oleh `scripts/28-vm-os.sh` di dalam container privileged:
+GPT 14 partisi fisik (ukuran `boot`/`userdata` dari `fastboot getvar`;
+ukuran logical dari `dynamic_partitions_op_list` ROM resmi), `persist`/`cache`
+di-format ext4, lalu `system-citrus.sparse.img` diubah jadi raw oleh
+`scripts/sparse-to-raw.py`, disuntik service uji `vmtest`/`vmnet`, dan ditulis
+ke logical `system`. `scripts/make-super.py --disk disk.img --super-offset ...
+--system system.raw` menulis geometry LP di offset 4096 + backup 8192, metadata
+slot 0 di 12288 + backup 77824, dan logical `system` mulai sector 2048 (1 MiB).
+`userdata` sengaja tidak di-format dan tidak di-mount oleh init Citrus.
 
 Hasil bisa dibaca langsung di terminal; log lengkap di `build/vm/serial.log`.
 
@@ -140,7 +152,7 @@ serial:
 uname   : Linux 6.1.0-58-arm64
 hostname: citrusos
 pid1    : s6-svscan
-rootfs  : /dev/vda1[/citrus/rootfs] ext4
+rootfs  : /dev/block/mapper/system ext4
 services: chargeguard sshd ui vmnet vmtest wifi
 docker  : podman version 4.3.1
 podman  : podman version 4.3.1
@@ -204,17 +216,33 @@ membawa DRM/virtio-gpu sama sekali, sehingga layar tidak akan pernah hidup.
 Build biasa juga punya `CONFIG_VT`, `CONFIG_FB`, `CONFIG_FRAMEBUFFER_CONSOLE`,
 dan `CONFIG_DRM_FBDEV_EMULATION=y`.
 
-Konsekuensinya `ext4` di kernel itu **modul** (build cloud menyatukannya), jadi
-`/vmpre` harus memuatnya sebelum init me-mount `userdata`. Modul yang dimuat,
-berurutan:
+Konsekuensinya `ext4`, `dm-mod`, dan `dax` di kernel itu **modul** (di HP
+semuanya menyatu di kernel 4.19), jadi `/vmpre` harus memuatnya sebelum init
+memetakan logical `system` dan me-mount-nya. Modul yang dimuat, berurutan:
 
 ```
 virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci
-virtio_blk crc32c_generic jbd2 mbcache crc16 ext4
+virtio_blk crc32c_generic jbd2 mbcache crc16 dax dm-mod ext4
 failover net_failover virtio_net
 overlay fuse
 evdev uinput
 drm drm_kms_helper drm_shmem_helper virtio_dma_buf virtio-gpu
+```
+
+`dax` harus mendahului `dm-mod` karena `dm_mod.ko` Debian 6.1 mereferensikan
+simbol DAX (`dax_synchronous`, `put_dax`, …); tanpa itu `dm_mod` gagal dimuat
+dengan `Unknown symbol` dan `/dev/mapper/control` tidak ada. Target `linear`
+sendiri sudah menyatu di `dm-mod.ko` (file `linear.ko` di kernel itu adalah MD
+linear, bukan device-mapper). Urutan `dm-mod` sebelum `ext4` juga penting:
+tanpa `dm_mod`, `/dev/block/mapper/system` tidak bisa dibuat.
+
+Bukti boot dari logical `system` di log serial:
+
+```
+citrus: super=/dev/block/vda13 persist=/dev/block/vda10
+citrus: system=/dev/block/mapper/system mapped system -> /dev/block/mapper/system (1 extent, underlying 254:13)
+citrus: rootfs ditemukan: logical system
+citrus: switch_root ke Citrus OS
 ```
 
 `overlay` dan `fuse` ikut dimuat karena di HP keduanya menyatu di kernel Android
@@ -248,6 +276,13 @@ cd /vm && apt-get download "$P"'
 
 QEMU tidak membuktikan kernel kita boot. Yang dibuktikan: **userspace Citrus OS
 lengkap dan benar**, termasuk layar awal.
+
+Untuk boot dari logical `system`, QEMU membuktikan parser LP metadata
+(`lpmap`), pemetaan `dm-linear`, dan mount ext4 berhasil untuk metadata yang
+dihasilkan `make-super.py` dengan format yang sama seperti Android. Yang belum
+dibuktikan di HP adalah jalur **fastbootd** untuk `fastboot flash system` ke
+metadata `super` stok dan perilaku `dm-linear` pada kernel 4.19 asli; itu tetap
+diuji di perangkat setelah tersedia.
 
 Soal layar di HP: `citrus-ui` butuh `/dev/fb0` (atau `/dev/graphics/fb0`), dan
 node itu hanya ada kalau kernel punya driver DRM + `CONFIG_DRM_FBDEV_EMULATION`.

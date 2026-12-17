@@ -5,10 +5,14 @@
 # penyebabnya adalah flash HP, lihat layar, lalu pulihkan Android. Itu lambat
 # dan buta. Tes ini meniru HP sedekat mungkin:
 #
-#   * GPT dengan partisi BERNAMA userdata / cache / persist
-#     -> init kita mencari partisi lewat `PARTNAME=` di sysfs, sama seperti di HP
-#   * image rootfs yang sama (build/os/userdata-citrus.img, /citrus/rootfs)
-#   * initramfs yang sama (os/initramfs/init + busybox statis)
+#   * GPT dengan partisi fisik yang sama dengan Poco M3: boot, dtbo, vbmeta,
+#     misc, logfs, modem, persist, cache, metadata, super, userdata, ...
+#   * Di dalam partisi fisik `super` ada metadata LP Android dengan logical
+#     partitions system / vendor / product / system_ext (ukuran sama dengan HP)
+#   * rootfs Citrus ada di logical `system` (ext4), BUKAN di userdata;
+#     userdata dibiarkan utuh persis seperti di HP
+#   * initramfs yang sama (os/initramfs/init + lpmap) memetakan `system` lewat
+#     dm-linear lalu switch_root
 #   * PID 1 s6 + service sshd/chargeguard yang sama
 #
 # Bedanya hanya kernel: QEMU `virt` tidak bisa menjalankan kernel Qualcomm
@@ -30,7 +34,8 @@ source "$(dirname "$0")/lib.sh"
 
 VM="$BUILD_DIR/vm"
 KERNEL="${KERNEL:-$VM/vmlinuz}"
-USERDATA="${USERDATA:-$BUILD_DIR/os/userdata-citrus.img}"
+SYSTEM_IMG="${SYSTEM_IMG:-$BUILD_DIR/os/system-citrus.img}"
+SYSTEM_SPARSE="${SYSTEM_SPARSE:-$BUILD_DIR/os/system-citrus.sparse.img}"
 IR_SRC="$BUILD_DIR/os/initramfs/initramfs.cpio"
 VOL="${VOL:-citrus-vm}"
 LOG="$VM/serial.log"
@@ -50,7 +55,8 @@ done
 mkdir -p "$VM"
 need docker
 [ -f "$KERNEL" ] || die "kernel VM belum ada: $KERNEL (lihat docs/10-vm-uji.md)"
-[ -f "$USERDATA" ] || die "image rootfs belum ada: $USERDATA (jalankan: make os-image)"
+[ -f "$SYSTEM_IMG" ] || die "image system belum ada: $SYSTEM_IMG (jalankan: make os-rootfsimg)"
+[ -f "$SYSTEM_SPARSE" ] || die "image sparse belum ada: $SYSTEM_SPARSE (jalankan: make os-rootfsimg)"
 [ -f "$IR_SRC" ] || die "initramfs lama belum ada: $IR_SRC (jalankan: make os-image)"
 
 docker volume create "$VOL" >/dev/null || die "gagal membuat volume $VOL"
@@ -63,6 +69,7 @@ rm -rf "$VM/ir"
 mkdir -p "$VM/ir"
 ( cd "$VM/ir" && cpio -id --quiet < "$IR_SRC" ) || die "gagal membuka initramfs lama"
 [ -x "$VM/ir/bin/busybox" ] || die "busybox tidak ada di initramfs lama"
+[ -x "$VM/ir/bin/lpmap" ] || die "initramfs lama belum punya lpmap; jalankan: make os-image dulu"
 cp "$(dirname "$0")/../os/initramfs/init" "$VM/ir/init"
 chmod +x "$VM/ir/init"
 # Symlink applet busybox harus relatif. Initramfs lama bisa saja berisi symlink
@@ -83,7 +90,7 @@ DEB="$(ls "$VM"/linux-image-*-arm64_*.deb 2>/dev/null | grep -v cloud | head -1)
 # (virtio.ko/virtio_ring.ko menyatu), jadi tidak ada di daftar; VIRTIO_PCI dan
 # driver lainnya tetap modul.
 MODS="virtio_pci_modern_dev virtio_pci_legacy_dev virtio_pci
-virtio_blk crc32c_generic jbd2 mbcache crc16 ext4
+virtio_blk crc32c_generic jbd2 mbcache crc16 dax dm-mod ext4
 failover net_failover virtio_net
 overlay fuse
 evdev uinput
@@ -127,8 +134,8 @@ cat > "$VM/ir/vmpre" <<'VMPRE'
 # jalankan init Citrus OS yang sama persis.
 BB=/bin/busybox
 # Urutan diambil dari /modules/order (dibuat scripts/28-vm-os.sh): virtio_ring
-# sebelum virtio (virtio_break_device), drm sebelum drm_kms_helper, ext4 sebelum
-# init me-mount userdata.
+# sebelum virtio (virtio_break_device), drm sebelum drm_kms_helper, dm-mod
+# sebelum lpmap memetakan logical system, ext4 sebelum init me-mount system.
 for m in $(cat /modules/order 2>/dev/null); do
   [ -f "/modules/$m.ko" ] || continue
   $BB insmod "/modules/$m.ko" 2>/dev/null || echo "vmpre: gagal memuat $m" > /dev/kmsg
@@ -159,74 +166,89 @@ tar cf - -C "$VM" initramfs.cpio vmlinuz \
   | docker run --rm -i -v "$VOL":/vm debian:bookworm bash -c \
       'cd /vm && tar xf -' || die "gagal menyalin ke volume"
 
-# --- 3. disk VM: GPT bernama seperti partisi HP -------------------------------
-WANT_SHA="$(shasum -a 256 "$USERDATA" | cut -d' ' -f1)"
-ADA_SHA="$(docker run --rm -v "$VOL":/vm debian:bookworm cat /vm/userdata.sha 2>/dev/null || true)"
+# --- 3. disk VM: GPT + super LP persis layout Poco M3 -------------------------
+WANT_SHA="$(shasum -a 256 "$SYSTEM_SPARSE" | cut -d' ' -f1)"
+ADA_SHA="$(docker run --rm -v "$VOL":/vm debian:bookworm cat /vm/system.sha 2>/dev/null || true)"
 if [ "$REBUILD" -eq 1 ] || [ "$WANT_SHA" != "$ADA_SHA" ]; then
-  step "Rakit disk VM (GPT: userdata + cache + persist) + service uji"
-  # Image rootfs masuk lewat stdin (tar), bukan bind-mount: bind-mount macOS
-  # bisa menampilkan berkas lebih pendek daripada aslinya.
-  tar cf - -C "$(dirname "$USERDATA")" "$(basename "$USERDATA")" \
+  step "Rakit disk VM (GPT Poco M3 + super LP: system/vendor/product/system_ext)"
+  # Image sparse dikirim lewat stdin (tar) karena bind-mount macOS bermasalah
+  # untuk berkas besar. scripts/ di-mount read-only (kecil) untuk make-super.py
+  # dan sparse-to-raw.py.
+  tar cf - -C "$(dirname "$SYSTEM_SPARSE")" "$(basename "$SYSTEM_SPARSE")" \
            -C "$(cd "$(dirname "$0")/../os" && pwd)" vm \
-    | docker run --rm -i --privileged -v "$VOL":/vm debian:bookworm bash -c '
+    | docker run --rm -i --privileged -v "$VOL":/vm \
+        -v "$(cd "$(dirname "$0")" && pwd)":/scripts:ro \
+        debian:bookworm bash -c '
 set -e
 apt-get update -qq >/dev/null
-apt-get install -y -qq gdisk e2fsprogs util-linux >/dev/null
-# Loop device itu objek kernel bersama antar-container. Container yang mati
-# meninggalkan /dev/loopN terpasang ke berkas yang sudah terhapus; kalau dipakai
-# ulang, setiap tulisan gagal "No space left on device". Bersihkan dulu.
+apt-get install -y -qq gdisk e2fsprogs util-linux python3 >/dev/null
 losetup -D 2>/dev/null || true
-mkdir -p /work && cd /work && tar xf -
-IMG="$(basename "$(ls -S *.img | head -1)")"
-echo "  sumber : $IMG ($(stat -c%s "$IMG") byte)"
-SECT=$(( $(stat -c%s "$IMG") / 512 ))
+mkdir -p /work /mnt/sys && cd /work && tar xf -
+IMG="$(ls -S *.sparse.img | head -1)"
+echo "  image  : $IMG ($(stat -c%s "$IMG") byte, sparse)"
+
+# Partisi fisik meniru Poco M3. boot/userdata dari getvar HP; ukuran logical
+# dari dynamic_partitions_op_list ROM resmi; sisanya ukuran umum bengal.
+NAMES=(boot dtbo vbmeta vbmeta_system misc devinfo logfs fsg modem persist cache metadata super userdata)
+SIZES=(134217728 8388608 8388608 8388608 1048576 1048576 8388608 4194304 134217728 33554432 134217728 16777216 8589934592 50582138880)
+TOTAL=0
+ARGS=""
+for i in "${!NAMES[@]}"; do
+  s="${SIZES[$i]}"
+  TOTAL=$((TOTAL + s))
+  n=$((i + 1))
+  ARGS="$ARGS -n $n:0:+$((s / 512)) -c $n:${NAMES[$i]} -t $n:8300"
+done
 rm -f disk.img
-START1=2048
-END1=$(( START1 + SECT - 1 ))
-START2=$(( END1 + 1 )); END2=$(( START2 + 262144 - 1 ))   # cache 128 MiB
-START3=$(( END2 + 1 )); END3=$(( START3 + 65536 - 1 ))    # persist 32 MiB
-truncate -s $(( (END3 + 2048) * 512 )) disk.img
-sgdisk --clear \
-  -n 1:$START1:$END1 -c 1:userdata -t 1:8300 \
-  -n 2:$START2:$END2 -c 2:cache    -t 2:8300 \
-  -n 3:$START3:$END3 -c 3:persist  -t 3:8300 disk.img >/dev/null
+truncate -s $((TOTAL + 4194304)) disk.img
+sgdisk --clear $ARGS disk.img >/dev/null
+echo "  gpt    : ${#NAMES[@]} partisi fisik"
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+  printf "    %2d %-14s start sector %s\n" "$n" "${NAMES[$((n-1))]}" "$(sgdisk -i $n disk.img | sed -n "s/^First sector: *\([0-9][0-9]*\).*/\1/p")"
+done
+SUPER_START=$(sgdisk -i 13 disk.img | sed -n "s/^First sector: *\([0-9][0-9]*\).*/\1/p")
+case "$SUPER_START" in ""|*[!0-9]*) echo "gagal membaca offset super: [$SUPER_START]"; exit 1;; esac
+
+# Format cache + persist (modul ext4 dimuat init)
 LOOP=$(losetup -Pf --show disk.img)
-# Container tidak menjalankan udev, jadi node /dev/loopXpN tidak muncul sendiri
-# (dan node sisa container lama bisa menunjuk berkas yang sudah dihapus ->
-# tulisan gagal "No space left on device"). Buat ulang dari sysfs.
 BASE=$(basename "$LOOP")
-for n in 1 2 3; do
+for n in $(seq 1 14); do
   D="$BASE"p$n
   MM=$(cat "/sys/class/block/$D/dev")
   rm -f "/dev/$D"
   mknod "/dev/$D" b "${MM%%:*}" "${MM##*:}"
 done
-echo "  loop   : $LOOP (p1 $(cat /sys/class/block/${BASE}p1/size) sektor)"
-dd if="$IMG" of=${LOOP}p1 bs=4M conv=notrunc status=none
-mkfs.ext4 -q -F -L cache   ${LOOP}p2
-mkfs.ext4 -q -F -L persist ${LOOP}p3
-mkdir -p /mnt/u
-mount ${LOOP}p1 /mnt/u
-R=/mnt/u/citrus/rootfs
-[ -x "$R/sbin/init" ] || { echo "rootfs tidak ada di image"; exit 1; }
+mkfs.ext4 -q -F -L persist ${LOOP}p10
+mkfs.ext4 -q -F -L cache   ${LOOP}p11
+losetup -d "$LOOP"
+
+# Decode sparse system -> file raw (tetap sparse), suntik service uji VM
+python3 /scripts/sparse-to-raw.py "$IMG" /work/system.raw
+mount -o loop /work/system.raw /mnt/sys
+R=/mnt/sys
+[ -x "$R/sbin/init" ] || { echo "rootfs tidak ada di system image"; exit 1; }
 for s in vmtest vmnet; do
   mkdir -p "$R/etc/s6/services/$s"
   cp "/work/vm/$s/run" "$R/etc/s6/services/$s/run"
   chmod +x "$R/etc/s6/services/$s/run"
 done
-# Lewati resize2fs/e2fsck first-boot: partisi = ukuran fs, dan kita mau boot cepat.
+# Lewati resize2fs/e2fsck first-boot: partisi = ukuran fs, mau boot cepat.
 mkdir -p "$R/var/lib/citrus"
 touch "$R/var/lib/citrus/resized"
-umount /mnt/u
-losetup -d "$LOOP"
+umount /mnt/sys
+
+# Tulis metadata LP + isi logical system ke partisi fisik super
+python3 /scripts/make-super.py --disk /work/disk.img \
+  --super-offset $((SUPER_START * 512)) --system /work/system.raw
+
 mv disk.img /vm/disk.img
-sha256sum "$IMG" | cut -d" " -f1 > /vm/userdata.sha
-echo "  disk   : $(du -h /vm/disk.img | cut -f1)"
+sha256sum "$IMG" | cut -d" " -f1 > /vm/system.sha
+echo "  disk   : $(du -h /vm/disk.img | cut -f1) (logis $(( (TOTAL + 4194304) / 1073741824 )) GiB, sparse)"
 '
   [ "${PIPESTATUS[0]:-0}" -eq 0 ] || die "perakitan disk VM gagal"
   c_green "Disk VM siap"
 else
-  step "Disk VM sudah sesuai image rootfs (pakai --rebuild untuk memaksa)"
+  step "Disk VM sudah sesuai system image (pakai --rebuild untuk memaksa)"
 fi
 
 [ "$DISK_ONLY" -eq 1 ] && exit 0
@@ -310,10 +332,11 @@ shots = sorted(f for f in os.listdir(sys.argv[2]) if f.endswith(".png")) \
 init_ok = ("Run /init as init process" in d) or ("Run /vmpre as init process" in d)
 cek = [
     ("initramfs dijalankan", "X"),
-    ("init menemukan userdata", "citrus: userdata="),
+    ("init menemukan partisi super", "citrus: super="),
+    ("init memetakan logical system", "citrus: system=/dev/block/mapper/system"),
     ("switch_root berjalan", "switch_root ke Citrus OS"),
     ("PID 1 = s6", "pid1    : s6-svscan"),
-    ("rootfs ter-mount", "rootfs  : /dev/"),
+    ("rootfs ter-mount", "rootfs  : /dev/block/mapper/system"),
     ("sshd listen", "sshd    : LISTEN"),
     ("SSH login dari host", "CITRUS-SSH-OK"),
     ("shim docker jalan", "CITRUS-DOCKER-SHIM-OK"),

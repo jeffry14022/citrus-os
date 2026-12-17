@@ -44,6 +44,9 @@ cp /bin/busybox /ir/bin/busybox
 # Layar boot ada di initramfs: binary statis yang sama dengan desktop, jadi
 # logo + bilah progres sudah tampil sebelum rootfs siap.
 gcc -O2 -static -s -o /ir/bin/citrus-ui /ui/citrus-ui.c
+# lpmap: memetakan logical `system` di dalam `super` lewat dm-linear (initramfs
+# tidak punya dmsetup/udev). Sumbernya ada di os/initramfs/lpmap.c.
+gcc -O2 -static -s -o /ir/bin/lpmap /src/lpmap.c
 /ir/bin/busybox --install -s /ir/bin
 # PENTING: --install membuat symlink ABSOLUT ke /ir/bin/busybox (path build).
 # Di HP initramfs diekstrak ke /, jadi semua applet (mount, sed, dd) gagal
@@ -53,7 +56,7 @@ for a in *; do
   [ -L "$a" ] && ln -sfn busybox "$a"
 done
 cd /ir
-chmod +x /ir/init /ir/bin/busybox /ir/bin/citrus-ui
+chmod +x /ir/init /ir/bin/busybox /ir/bin/citrus-ui /ir/bin/lpmap
 find . | cpio -o -H newc 2>/dev/null > /out/initramfs.cpio
 '
 printf '  initramfs: %s\n' "$(du -h "$IR/initramfs.cpio" | cut -f1)"
@@ -95,13 +98,16 @@ c_green "Image: $OUT_IMG ($(du -h "$OUT_IMG" | cut -f1))"
 
 if [ "$FLASH" -eq 0 ]; then
   echo
-  c_dim "Flash: bash os/flash.sh --wipe"
-  c_dim "Pulihkan Android: bash scripts/13-flash-boot.sh build/stock/magisk_patched-bootstrap.img"
+  c_dim "Flash boot + logical system: bash os/flash.sh"
+  c_dim "Pulihkan Android: lihat docs/06-rollback.md"
   exit 0
 fi
 
+# --flash hanya menulis partisi boot. Rootfs Citrus harus sudah ada di logical
+# system (os/flash.sh --system-only) supaya HP bisa boot; kalau belum, HP akan
+# diam di initramfs. Aman: tetap bisa masuk fastboot dan flash ulang.
 need fastboot
 step "Flash boot + reboot"
 fastboot flash boot "$OUT_IMG"
 fastboot reboot
-c_green "Terflash. Citrus OS menyala tanpa Android."
+c_green "Boot terflash. Pastikan logical system sudah berisi rootfs Citrus."
