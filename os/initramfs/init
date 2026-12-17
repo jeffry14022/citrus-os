@@ -4,8 +4,8 @@
 # Tugas: siapkan /dev (kernel ini TIDAK punya devtmpfs, jadi node dibuat
 # sendiri), cari partisi lewat sysfs, mount persist/modem, petakan partisi
 # logical `system` di dalam `super` lewat device-mapper (lpmap), lalu
-# switch_root ke rootfs Citrus OS dan serahkan ke s6.
-# Tanpa Android, tanpa Magisk, tanpa systemd. `userdata` TIDAK disentuh.
+# susun rootfs Android-style (system = basis read-only, userdata = writable
+# overlayfs upper/work + /data), lalu switch_root ke Citrus OS (s6).
 
 export PATH=/bin:/sbin
 BB=/bin/busybox
@@ -73,7 +73,8 @@ mount -t sysfs sysfs /sys
 # CONFIG_DEVTMPFS tidak aktif (sama seperti kernel stok: Android mengisi /dev
 # lewat ueventd). Jadi /dev = tmpfs dan node penting dibuat manual di sini.
 mount -t tmpfs tmpfs /dev
-mkdir -p /dev/pts /dev/shm /dev/block /run /mnt /newroot
+mkdir -p /dev/pts /dev/shm /dev/block /run /mnt /newroot \
+         /mnt/system /mnt/data /mnt/root
 
 mknod /dev/null    c 1 3
 mknod /dev/zero    c 1 5
@@ -145,8 +146,9 @@ waitpart() {
 }
 
 SUPER=$(waitpart super) || die "partisi super tidak ditemukan"
+USERDATA=$(waitpart userdata) || die "partisi userdata tidak ditemukan"
 PERSIST=$(part persist || true)
-log "super=$SUPER persist=${PERSIST:-tidak ada}"
+log "super=$SUPER userdata=$USERDATA persist=${PERSIST:-tidak ada}"
 
 # --- 3. modem/persist --------------------------------------------------------
 # Partisi "vendor" di Android adalah logical (dm-3 di dalam super) dan tidak
@@ -156,10 +158,10 @@ mkdir -p /persist /modem
 MODEM=$(part modem || true)
 [ -n "$MODEM" ] && { mount -t vfat -o ro "$MODEM" /modem 2>/dev/null || true; }
 
-# --- 4. logical system di dalam super -> rootfs ------------------------------
-# Rootfs ada di partisi logical `system` (ext4), bukan di userdata. lpmap
-# membaca LP metadata dari partisi fisik `super` lalu membuat dm-linear
-# /dev/block/mapper/system. userdata dibiarkan utuh untuk Android.
+# --- 4. logical system (basis) + userdata (writable overlay) ----------------
+# Ala Android: logical system berisi basis OS read-only; userdata diformat ext4
+# dan menjadi upperdir/workdir overlayfs + /data. Perubahan paket, /etc, /home
+# masuk userdata sehingga system bersih dan bisa diganti tanpa kehilangan data.
 splash "MEMETAKAN PARTISI SYSTEM" 30
 mkdir -p /dev/mapper /dev/block/mapper
 /bin/lpmap "$SUPER" system >/tmp/lpmap.log 2>&1 || {
@@ -168,19 +170,37 @@ mkdir -p /dev/mapper /dev/block/mapper
 }
 [ -b /dev/block/mapper/system ] || die "node /dev/block/mapper/system tidak muncul"
 log "system=/dev/block/mapper/system $(cat /tmp/lpmap.log 2>/dev/null)"
-splash "MEMUAT ROOTFS" 45
+splash "MEMUAT ROOTFS" 40
 
-mount -t ext4 -o rw /dev/block/mapper/system /mnt || \
+mount -t ext4 -o ro /dev/block/mapper/system /mnt/system || \
   die "gagal mount logical system (ext4 Citrus belum di-flash?)"
-ROOT=/mnt
-[ -x "$ROOT/sbin/init" ] || die "rootfs tidak ada di partisi system (/sbin/init)"
-log "rootfs ditemukan: logical system"
+[ -x /mnt/system/sbin/init ] || die "rootfs tidak ada di partisi system (/sbin/init)"
+log "basis system ter-mount read-only"
+
+splash "MENYIAPKAN DATA" 48
+mount -t ext4 -o rw "$USERDATA" /mnt/data || \
+  die "gagal mount userdata ext4 (belum diformat? jalankan: bash os/flash.sh)"
+mkdir -p /mnt/data/overlay/upper /mnt/data/overlay/work /mnt/data/containers
+mount -t overlay overlay \
+  -o "lowerdir=/mnt/system,upperdir=/mnt/data/overlay/upper,workdir=/mnt/data/overlay/work" \
+  /mnt/root || die "gagal mount overlayfs (system + userdata)"
+log "overlay: lower=/mnt/system upper=/mnt/data/overlay/upper"
+ROOT=/mnt/root
+[ -x "$ROOT/sbin/init" ] || die "rootfs overlay tidak berisi /sbin/init"
 splash "MENYIAPKAN LAYANAN" 65
 
 # --- 5. switch_root ----------------------------------------------------------
 # busybox switch_root hanya meng-overmount "/". Setiap mount yang harus hidup
 # di sistem baru (dev, proc, sys, run) dipasang DI DALAM /newroot lebih dulu.
 mount -o bind "$ROOT" /newroot
+
+# userdata dan basis system tetap terlihat di root baru.
+mkdir -p /newroot/data /newroot/system /newroot/var/lib/containers
+mount -o bind /mnt/data /newroot/data || die "gagal bind /data"
+mount -o bind /mnt/system /newroot/system || die "gagal bind /system"
+# Storage podman/buildah langsung di ext4 userdata, bukan nested overlayfs.
+mount -o bind /mnt/data/containers /newroot/var/lib/containers || \
+  die "gagal bind /var/lib/containers"
 
 mkdir -p /newroot/dev /newroot/proc /newroot/sys /newroot/run \
          /newroot/dev/pts /newroot/dev/shm /newroot/persist /newroot/modem

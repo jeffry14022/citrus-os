@@ -39,19 +39,22 @@ fi
 hostname citrusos 2>/dev/null || true
 [ -s /etc/machine-id ] || cat /proc/sys/kernel/random/uuid > /etc/machine-id 2>/dev/null || true
 
-# --- first boot: besarkan rootfs ke seluruh partisi --------------------------
-# Image system biasanya sudah seukuran partisi logical `system`, tetapi ini
-# tetap menjaga kalau suatu saat image di-flash ke partisi yang lebih besar.
-# resize2fs butuh fs dalam keadaan bersih -> e2fsck dulu.
+# --- first boot: besarkan userdata ke seluruh partisi ------------------------
+# Image userdata dibuat kecil (mis. 8 GB) supaya cepat di-flash; partisi HP
+# sekitar 50 GB. resize2fs online bisa dipakai saat /data sudah ter-mount.
+# Marker disimpan di overlay upper (userdata), jadi system tetap read-only.
 if [ ! -f /var/lib/citrus/resized ]; then
-  echo "citrus: memperbesar rootfs (sekali saja)"
-  SRC=$(findmnt -n -o SOURCE / 2>/dev/null)
-  if [ -n "$SRC" ] && [ -b "$SRC" ]; then
-    e2fsck -f -p "$SRC" >/dev/null 2>&1 || true
-    resize2fs "$SRC" >/dev/null 2>&1 && echo "citrus: rootfs diperbesar" || echo "citrus: resize2fs gagal"
-    mkdir -p /var/lib/citrus
-    touch /var/lib/citrus/resized
-  fi
+  echo "citrus: memperbesar userdata (sekali saja)"
+  SRC=$(findmnt -n -o SOURCE /data 2>/dev/null)
+  case "$SRC" in
+    /dev/*)
+      resize2fs "$SRC" >/dev/null 2>&1 \
+        && echo "citrus: userdata diperbesar" \
+        || echo "citrus: resize2fs userdata gagal"
+      ;;
+  esac
+  mkdir -p /var/lib/citrus
+  touch /var/lib/citrus/resized
 fi
 
 # --- s6 sebagai supervisor ---------------------------------------------------

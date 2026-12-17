@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# Bikin image partisi logical `system` berisi rootfs Citrus OS di root (/),
-# siap di-flash ke logical system di dalam `super` (fastbootd) — TANPA
-# menyentuh userdata Android.
+# Bikin image logical `system` (basis rootfs Citrus OS di /) + image
+# `userdata` (ext4 writable untuk overlayfs/data), siap di-flash ke HP.
 #
 #   bash os/mkimage.sh
-#   hasil: build/os/system-citrus.img        (ext4 raw, ukuran persis system HP)
-#          build/os/system-citrus.sparse.img (Android sparse untuk fastboot/QEMU)
+#   hasil: build/os/system-citrus.img         (ext4 basis read-only, ukuran system HP)
+#          build/os/system-citrus.sparse.img  (Android sparse untuk fastboot/QEMU)
+#          build/os/userdata-citrus.img       (ext4 writable overlay/data)
+#          build/os/userdata-citrus.sparse.img
 #
 # Ukuran logical system diambil dari dynamic_partitions_op_list ROM resmi
-# citrus V14.0.2.0.SJFMIXM: 3.613.609.984 byte.
+# citrus V14.0.2.0.SJFMIXM: 3.613.609.984 byte. Userdata image default 8 GiB
+# (diresize online ke seluruh partisi ~50 GB saat boot pertama).
 set -euo pipefail
 source "$(cd "$(dirname "$0")/.." && pwd)/scripts/lib.sh"
 
@@ -16,7 +18,11 @@ TAR="$BUILD_DIR/dist/citrus-os-rootfs.tar.gz"
 STAGE="$BUILD_DIR/os/stage"
 IMG="$BUILD_DIR/os/system-citrus.img"
 SPARSE="$BUILD_DIR/os/system-citrus.sparse.img"
+DATA_IMG="$BUILD_DIR/os/userdata-citrus.img"
+DATA_SPARSE="$BUILD_DIR/os/userdata-citrus.sparse.img"
+DATA_STAGE="$BUILD_DIR/os/datastage"
 SYSTEM_BYTES="${SYSTEM_BYTES:-3613609984}"
+DATA_BYTES="${DATA_BYTES:-8589934592}"
 
 require() { command -v "$1" >/dev/null 2>&1 || die "butuh $1"; }
 require docker
@@ -66,24 +72,32 @@ SIZE_MB=$(( SYSTEM_BYTES / 1024 / 1024 ))
 [ "$USED_MB" -lt "$SIZE_MB" ] || die "rootfs ($USED_MB MB) tidak muat di system ($SIZE_MB MB)"
 printf '  terpakai : %s MB / %s MB (system)\n' "$USED_MB" "$SIZE_MB"
 
-step "Bangun ext4 rootfs (label system, kompatibel kernel 4.19)"
+step "Bangun ext4 system + userdata (kompatibel kernel 4.19)"
 mkdir -p "$(dirname "$IMG")"
-rm -f "$IMG" "$SPARSE"
+rm -rf "$DATA_STAGE"; mkdir -p "$DATA_STAGE"
+rm -f "$IMG" "$SPARSE" "$DATA_IMG" "$DATA_SPARSE"
 truncate -s "$SYSTEM_BYTES" "$IMG"
+truncate -s "$DATA_BYTES" "$DATA_IMG"
 docker run --rm \
-  -v "$STAGE":/stage:ro -v "$(dirname "$IMG")":/out debian:bookworm bash -c "
+  -v "$STAGE":/stage:ro -v "$DATA_STAGE":/data-stage:ro \
+  -v "$(dirname "$IMG")":/out debian:bookworm bash -c "
 set -e
 apt-get update -qq >/dev/null
 apt-get install -y -qq e2fsprogs >/dev/null
-mkfs.ext4 -q -F -m 0 -L system -O ^orphan_file,^metadata_csum_seed -d /stage /out/$(basename "$IMG")
+mkfs.ext4 -q -F -m 0 -L system   -O ^orphan_file,^metadata_csum_seed -d /stage      /out/$(basename "$IMG")
+mkfs.ext4 -q -F -m 0 -L userdata -O ^orphan_file,^metadata_csum_seed -d /data-stage /out/$(basename "$DATA_IMG")
 "
 
 step "Konversi ke Android sparse (untuk fastboot / QEMU)"
 python3 "$(dirname "$0")/../scripts/make-sparse.py" "$IMG" "$SPARSE"
+python3 "$(dirname "$0")/../scripts/make-sparse.py" "$DATA_IMG" "$DATA_SPARSE"
 
 step "Hasil"
 RAW_MB=$(python3 -c 'import os,sys; print(f"{os.path.getsize(sys.argv[1])/1048576:.0f} MB")' "$IMG")
-printf '  raw    : %s (logis %s, fisik %s)\n' "$IMG" "$RAW_MB" "$(du -h "$IMG" | cut -f1)"
-printf '  sparse : %s\n' "$SPARSE"
-printf '  isi    : rootfs Citrus di / (label ext4: system)\n\n'
+printf '  system : %s (logis %s, fisik %s)\n' "$IMG" "$RAW_MB" "$(du -h "$IMG" | cut -f1)"
+printf '           %s\n' "$SPARSE"
+DATA_MB=$(python3 -c 'import os,sys; print(f"{os.path.getsize(sys.argv[1])/1048576:.0f} MB")' "$DATA_IMG")
+printf '  data   : %s (logis %s, fisik %s)\n' "$DATA_IMG" "$DATA_MB" "$(du -h "$DATA_IMG" | cut -f1)"
+printf '           %s\n' "$DATA_SPARSE"
+printf '  isi    : system = basis read-only; userdata = overlay/data writable\n\n'
 echo "Uji QEMU dulu: bash scripts/28-vm-os.sh --rebuild"

@@ -1,11 +1,14 @@
 # 06 — Rollback: kembali ke Android murni
 
-Skema Citrus OS v2 sekarang menulis ke dua tempat: partisi fisik **`boot`**
-(kernel + initramfs) dan partisi **logical `system` di dalam `super`** (rootfs
-ext4 Citrus). **`userdata` tidak disentuh**, jadi data Android tidak hilang
-kecuali bisa memilih untuk menghapusnya. Keduanya bisa dikembalikan ke stok.
+Skema Citrus OS v2 sekarang menulis ke tiga tempat: partisi fisik **`boot`**
+(kernel + initramfs), partisi **logical `system` di dalam `super`** (basis
+rootfs ext4 Citrus, read-only saat boot), dan partisi fisik **`userdata`**
+(ext4 writable untuk overlay/data Citrus). `userdata` HP sudah kosong sejak
+wipe sebelumnya, jadi diformat langsung oleh `os/flash.sh`; setelah Citrus
+dipakai, isinya data Citrus (paket, /home, container) yang akan hilang saat
+kembali ke Android.
 
-## Level 0 — Rollback Citrus OS v2 (boot + logical system stok)
+## Level 0 — Rollback Citrus OS v2 (boot + logical system + userdata stok)
 
 Kalau HP masih bisa masuk fastboot (tahan **Vol Down + Power ±12 detik**):
 
@@ -17,19 +20,23 @@ fastboot flash boot build/stock/magisk_patched-bootstrap.img
 fastboot reboot fastboot
 fastboot getvar is-userspace        # harus "yes"
 fastboot flash system <system-stok.img>   # dari ROM resmi citrus
+fastboot reboot bootloader
+
+# 3. kosongkan userdata supaya Android bisa memformat/mengenkripsi ulang
+fastboot erase userdata
 fastboot reboot
 ```
 
 Kalau `fastboot reboot fastboot` tidak masuk fastbootd (`is-userspace` bukan
 `yes`), atau ROM hanya menyediakan `super.img`/skrip fastboot penuh, pakai
-**flash ROM penuh** (MiFlash atau `flash_all`). Perlu diingat: flash ROM penuh
-biasanya menimpa/menghapus `userdata`; kalau data Android mau dipertahankan,
-cukup pulihkan `boot` + logical `system` lewat fastbootd dan jangan erase
-`userdata`. Jangan pernah flash ROM versi lebih lama dari yang terpasang
+**flash ROM penuh** (MiFlash atau `flash_all`); flash ROM penuh akan menimpa
+`userdata` juga. Jangan pernah flash ROM versi lebih lama dari yang terpasang
 (anti-rollback Xiaomi = brick permanen).
 
 `os/flash.sh --boot-only` hanya mengganti partisi `boot`; logical `system`
 tetap berisi rootfs Citrus sehingga Android belum tentu bisa boot tanpanya.
+`os/flash.sh --keep-userdata` (boot + system saja) mempertahankan data Citrus
+di `userdata`, tapi Android tetap tidak bisa membacanya sampai userdata di-erase.
 
 ## Level 1 — Matikan Ubuntu chroot saja (Android tetap root)
 

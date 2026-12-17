@@ -148,19 +148,23 @@ tampil di VM/HP.
 
 ## Urutan uji di HP (dari risiko paling kecil)
 
-Rootfs Citrus sekarang ada di **logical `system` di dalam `super`**, bukan di
-`userdata`. Jadi sebelum initramfs Citrus bisa boot, logical `system` harus
-sudah diisi `build/os/system-citrus.sparse.img` lewat fastbootd:
+Rootfs Citrus sekarang ala Android: **logical `system` di dalam `super`** jadi
+basis read-only, **`userdata`** diformat ext4 sebagai overlay/data writable.
+Sebelum initramfs Citrus bisa boot, logical `system` harus diisi
+`build/os/system-citrus.sparse.img` lewat fastbootd dan `userdata` diformat
+dengan `build/os/userdata-citrus.sparse.img`:
 
 ```bash
 make os-rootfsimg
-bash os/flash.sh                 # system (fastbootd) dulu, lalu boot; userdata utuh
+bash os/flash.sh                 # logical system (fastbootd), userdata, lalu boot
 ```
 
-`os/flash.sh` sengaja menulis logical `system` lebih dulu: kalau fastbootd tidak
-tersedia, skrip berhenti sebelum `boot` ditulis dan Android stok tetap bisa
-boot. Jalur fastbootd + kernel 4.19 asli ini **belum diuji di HP**; jangan
-dijalankan sebelum user siap dan backup/pemulihan ROM sudah tersedia.
+`userdata` HP sudah kosong, jadi aman diformat sekarang. Setelah Citrus dipakai,
+pakai `bash os/flash.sh --keep-userdata` untuk mengganti system/boot tanpa
+menghapus paket/home/container. `os/flash.sh` sengaja menulis logical `system`
+lebih dulu: kalau fastbootd tidak tersedia, skrip berhenti sebelum ada partisi
+HP yang ditulis dan Android stok tetap bisa boot. Jalur fastbootd + kernel 4.19
+asli ini **belum diuji di HP**.
 
 1. **Kernel stok + initramfs Citrus** — `BOOT_IMG=build/os/boot-citrusos-stock.img bash os/flash.sh --boot-only`
    (setelah logical `system` diisi lewat `os/flash.sh`). Membuktikan initramfs
@@ -185,15 +189,17 @@ dijalankan sebelum user siap dan backup/pemulihan ROM sudah tersedia.
 
 ## Rollback
 
-Skema baru menyentuh dua tempat: partisi fisik `boot` dan logical `system` di
-dalam `super`. **`userdata` tidak disentuh**, jadi data Android tidak hilang.
-Rollback penuh ke Android:
+Skema baru menyentuh tiga tempat: partisi fisik `boot`, logical `system` di
+dalam `super`, dan `userdata` (ext4 Citrus; data di dalamnya hilang). Rollback
+penuh ke Android:
 
 ```bash
 # 1. boot stok/Magisk (kalau masih bisa masuk fastboot)
 bash scripts/13-flash-boot.sh build/stock/magisk_patched-bootstrap.img
 # 2. logical system stok lewat fastbootd/ROM resmi, atau flash ROM penuh
 #    (lihat docs/06-rollback.md; jangan flash ROM lebih lama dari anti-rollback)
+# 3. kosongkan userdata supaya Android memformat/mengenkripsi ulang
+fastboot erase userdata
 ```
 
 Kalau hanya ingin mengembalikan `boot` Citrus setelah rootfs sudah ada di

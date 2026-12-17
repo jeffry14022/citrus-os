@@ -220,6 +220,17 @@ for n in $(seq 1 14); do
 done
 mkfs.ext4 -q -F -L persist ${LOOP}p10
 mkfs.ext4 -q -F -L cache   ${LOOP}p11
+# userdata = area writable Citrus (overlay upper/work + /data). Di HP ini
+# partisi fisik yang sama; di VM diformat penuh supaya ukurannya realistis.
+mkfs.ext4 -q -F -L userdata ${LOOP}p14
+mkdir -p /mnt/data
+mount ${LOOP}p14 /mnt/data
+mkdir -p /mnt/data/overlay/upper /mnt/data/overlay/work /mnt/data/containers
+# Tandai sudah di-resize supaya first-boot PID 1 tidak menjalankan resize2fs
+# pada userdata 50 GB di setiap uji.
+mkdir -p /mnt/data/overlay/upper/var/lib/citrus
+touch /mnt/data/overlay/upper/var/lib/citrus/resized
+umount /mnt/data
 losetup -d "$LOOP"
 
 # Decode sparse system -> file raw (tetap sparse), suntik service uji VM
@@ -232,9 +243,8 @@ for s in vmtest vmnet; do
   cp "/work/vm/$s/run" "$R/etc/s6/services/$s/run"
   chmod +x "$R/etc/s6/services/$s/run"
 done
-# Lewati resize2fs/e2fsck first-boot: partisi = ukuran fs, mau boot cepat.
-mkdir -p "$R/var/lib/citrus"
-touch "$R/var/lib/citrus/resized"
+# Marker first-boot resize sengaja ditaruh di overlay upper userdata (bukan di
+# system), karena system sekarang hanya basis read-only.
 umount /mnt/sys
 
 # Tulis metadata LP + isi logical system ke partisi fisik super
@@ -336,7 +346,9 @@ cek = [
     ("init memetakan logical system", "citrus: system=/dev/block/mapper/system"),
     ("switch_root berjalan", "switch_root ke Citrus OS"),
     ("PID 1 = s6", "pid1    : s6-svscan"),
-    ("rootfs ter-mount", "rootfs  : /dev/block/mapper/system"),
+    ("rootfs overlayfs", "CITRUS-OVERLAY-OK"),
+    ("basis system ter-mount", "base    : /dev/block/mapper/system"),
+    ("tulisan masuk userdata", "CITRUS-USERDATA-WRITE-OK"),
     ("sshd listen", "sshd    : LISTEN"),
     ("SSH login dari host", "CITRUS-SSH-OK"),
     ("shim docker jalan", "CITRUS-DOCKER-SHIM-OK"),

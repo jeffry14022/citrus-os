@@ -80,10 +80,10 @@ os-image-stok: ## boot.img Citrus OS dengan kernel STOK (initramfs + layar diuji
 os-vendor: ## Ambil modul + firmware Wi-Fi dari HP (perlu Android hidup)
 	@bash os/fetch-vendor.sh
 
-os-rootfsimg: ## Bikin image logical system berisi rootfs Citrus (/) untuk fastbootd
+os-rootfsimg: ## Bikin image logical system (basis) + userdata writable untuk fastbootd
 	@bash os/mkimage.sh
 
-os-flash: ## Flash Citrus OS ke HP (logical system + boot), userdata utuh
+os-flash: ## Flash Citrus OS ke HP (logical system + userdata + boot)
 	@bash os/flash.sh $(ARGS)
 
 os-verify: ## Cek Citrus OS lewat SSH (kernel, s6, wifi, container)

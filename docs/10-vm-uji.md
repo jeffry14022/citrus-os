@@ -14,7 +14,7 @@ tidak bisa ditiru mesin: **binary kernel Qualcomm** dan **driver Wi-Fi**.
 | Pencarian partisi | **sama** | GPT dengan 14 partisi fisik Poco M3 (`boot`, `dtbo`, `vbmeta`, `vbmeta_system`, `misc`, `devinfo`, `logfs`, `fsg`, `modem`, `persist`, `cache`, `metadata`, `super`, `userdata`); init mencari `PARTNAME=` di sysfs, persis seperti di HP |
 | Dynamic partitions | **sama** | partisi fisik `super` berisi geometry + metadata LP v10.2 (`scripts/make-super.py`) dengan logical `system` (3.613.609.984 B), `vendor`, `product`, `system_ext`; `lpmap` memetakan logical `system` lewat `dm-linear` |
 | Initramfs | **sama** | `os/initramfs/init` + busybox statis + `lpmap` yang sama |
-| Rootfs | **sama** | `build/os/system-citrus.img` (ext4, rootfs langsung di `/`, label `system`) di logical `system`; `userdata` tidak disentuh |
+| Rootfs | **sama** | `build/os/system-citrus.img` (ext4 basis, label `system`) di logical `system`; `build/os/userdata-citrus.img` (ext4 writable, label `userdata`) di partisi fisik `userdata`; init mount system `ro` + overlayfs (upper/work di userdata) + bind `/data` dan `/var/lib/containers` |
 | PID 1 / service | **sama** | `os/overlay/usr/sbin/init` → s6 → sshd, chargeguard, ui |
 | Container | **sama** | podman + crun + overlay di dalam VM |
 | Layar | **beda driver** | `/dev/fb0` dari virtio-gpu; di HP dari driver Qualcomm (program UI-nya sama) |
@@ -29,7 +29,7 @@ kernel / DTB / cmdline.
 ## Pemakaian
 
 ```bash
-make os-rootfsimg                     # image logical system (ext4 + sparse)
+make os-rootfsimg                     # image logical system + userdata (ext4 + sparse)
 bash scripts/28-vm-os.sh              # boot, uji, matikan sendiri
 bash scripts/28-vm-os.sh --rebuild    # rakit ulang disk VM (setelah rootfs baru)
 bash scripts/28-vm-os.sh --disk-only  # hanya rakit disk, tidak boot
@@ -38,13 +38,16 @@ WAIT=900 bash scripts/28-vm-os.sh     # batas waktu boot
 
 Disk VM dirakit oleh `scripts/28-vm-os.sh` di dalam container privileged:
 GPT 14 partisi fisik (ukuran `boot`/`userdata` dari `fastboot getvar`;
-ukuran logical dari `dynamic_partitions_op_list` ROM resmi), `persist`/`cache`
-di-format ext4, lalu `system-citrus.sparse.img` diubah jadi raw oleh
+ukuran logical dari `dynamic_partitions_op_list` ROM resmi), `persist`/`cache`/
+`userdata` di-format ext4, lalu `system-citrus.sparse.img` diubah jadi raw oleh
 `scripts/sparse-to-raw.py`, disuntik service uji `vmtest`/`vmnet`, dan ditulis
 ke logical `system`. `scripts/make-super.py --disk disk.img --super-offset ...
 --system system.raw` menulis geometry LP di offset 4096 + backup 8192, metadata
 slot 0 di 12288 + backup 77824, dan logical `system` mulai sector 2048 (1 MiB).
-`userdata` sengaja tidak di-format dan tidak di-mount oleh init Citrus.
+`userdata` di-format dengan isi awal minimal (`overlay/upper`, `overlay/work`,
+`containers`, dan penanda `resized` agar first-boot `resize2fs` ~50 GB tidak
+memperlambat setiap uji); init me-mount-nya dan memakai overlayfs di atas
+logical `system` yang read-only.
 
 Hasil bisa dibaca langsung di terminal; log lengkap di `build/vm/serial.log`.
 
@@ -152,7 +155,12 @@ serial:
 uname   : Linux 6.1.0-58-arm64
 hostname: citrusos
 pid1    : s6-svscan
-rootfs  : /dev/block/mapper/system ext4
+rootfs  : overlay overlay
+base    : /dev/block/mapper/system ext4
+data    : /dev/block/vda14 ext4
+overlay : lowerdir=/system upperdir=/data/overlay/upper workdir=/data/overlay/work
+CITRUS-OVERLAY-OK
+CITRUS-USERDATA-WRITE-OK
 services: chargeguard sshd ui vmnet vmtest wifi
 docker  : podman version 4.3.1
 podman  : podman version 4.3.1
@@ -182,7 +190,8 @@ CITRUS-BUILD-RUN-OK
 ```
 
 `scripts/28-vm-os.sh` membaca log itu dan mencetak tabel OK/GAGAL, sehingga satu
-perintah menjawab: initramfs jalan? rootfs ter-mount? s6 hidup? sshd listen?
+perintah menjawab: initramfs jalan? overlayfs system+userdata ter-mount? tulisan
+root benar-benar masuk `userdata`? s6 hidup? sshd listen?
 podman bisa menarik image, menyimpan data di volume, dan membangun image
 sendiri (`docker build` → shim → `podman build` → buildah)?
 
@@ -239,16 +248,17 @@ tanpa `dm_mod`, `/dev/block/mapper/system` tidak bisa dibuat.
 Bukti boot dari logical `system` di log serial:
 
 ```
-citrus: super=/dev/block/vda13 persist=/dev/block/vda10
+citrus: super=/dev/block/vda13 userdata=/dev/block/vda14 persist=/dev/block/vda10
 citrus: system=/dev/block/mapper/system mapped system -> /dev/block/mapper/system (1 extent, underlying 254:13)
-citrus: rootfs ditemukan: logical system
+citrus: basis system ter-mount read-only
+citrus: overlay: lower=/mnt/system upper=/mnt/data/overlay/upper
 citrus: switch_root ke Citrus OS
 ```
 
 `overlay` dan `fuse` ikut dimuat karena di HP keduanya menyatu di kernel Android
-(overlayfs untuk podman, fuse untuk penyimpanan emulasi). Di Debian keduanya
-modul, dan tanpa itu podman menolak storage overlay lalu gagal di
-fuse-overlayfs ("fuse: device not found").
+(overlayfs untuk rootfs + podman, fuse untuk penyimpanan emulasi). Di Debian
+keduanya modul, dan tanpa itu overlay rootfs / podman gagal ("fuse: device not
+found").
 
 Satu detail lain yang baru ketahuan di VM: di `/sys` (sysfs) tidak bisa membuat
 direktori, jadi init memasang **tmpfs** di `/sys/fs/cgroup` lebih dulu — sama
@@ -277,12 +287,14 @@ cd /vm && apt-get download "$P"'
 QEMU tidak membuktikan kernel kita boot. Yang dibuktikan: **userspace Citrus OS
 lengkap dan benar**, termasuk layar awal.
 
-Untuk boot dari logical `system`, QEMU membuktikan parser LP metadata
-(`lpmap`), pemetaan `dm-linear`, dan mount ext4 berhasil untuk metadata yang
-dihasilkan `make-super.py` dengan format yang sama seperti Android. Yang belum
-dibuktikan di HP adalah jalur **fastbootd** untuk `fastboot flash system` ke
-metadata `super` stok dan perilaku `dm-linear` pada kernel 4.19 asli; itu tetap
-diuji di perangkat setelah tersedia.
+Untuk boot dari logical `system` + `userdata`, QEMU membuktikan parser LP
+metadata (`lpmap`), pemetaan `dm-linear`, mount ext4 basis read-only, format
+userdata ext4, overlayfs di atas keduanya, bind `/data` + `/var/lib/containers`,
+dan tulisan root yang mendarat di `userdata` — untuk metadata yang dihasilkan
+`make-super.py` dengan format yang sama seperti Android. Yang belum dibuktikan
+di HP adalah jalur **fastbootd** untuk `fastboot flash system` ke metadata
+`super` stok, `fastboot flash userdata`, dan perilaku `dm-linear` + overlayfs
+pada kernel 4.19 asli; itu tetap diuji di perangkat setelah tersedia.
 
 Soal layar di HP: `citrus-ui` butuh `/dev/fb0` (atau `/dev/graphics/fb0`), dan
 node itu hanya ada kalau kernel punya driver DRM + `CONFIG_DRM_FBDEV_EMULATION`.
