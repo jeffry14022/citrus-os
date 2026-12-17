@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Logo boot Citrus untuk kernel (pengganti Tux di drivers/video/logo).
 
-Menulis PPM biner P6 berukuran 240x240 dengan 6 warna: latar hitam (indeks 0,
-diperlakukan transparan oleh fbcon) + oranye/hijau daun. Gambarnya sama dengan
-logo yang digambar citrus-ui (circle bertumpuk), jadi layar boot kernel dan
-layar boot initramfs terlihat satu keluarga.
+Menulis PPM ASCII (P3) berukuran 240x240 dengan 6 warna: latar hitam (indeks
+0, diperlakukan transparan oleh fbcon) + oranye/hijau daun. Gambarnya sama
+dengan logo yang digambar citrus-ui (circle bertumpuk), jadi layar boot kernel
+dan layar boot initramfs terlihat satu keluarga.
+
+P3 (bukan P6 biner) wajib: `pnmtologo` bawaan kernel menolak "Binary PNM is
+not supported" dan build berhenti di drivers/video/logo.
 
   python3 scripts/kernel/make-logo.py build/kernel/logo-citrus.ppm
 """
@@ -40,9 +43,12 @@ circle(cx + r * 2 // 3, cy - r * 4 // 5, r // 2, GREEN_DIM)
 circle(cx + r * 9 // 10, cy - r * 4 // 5, r // 3, GREEN)
 
 out = sys.argv[1] if len(sys.argv) > 1 else "logo-citrus.ppm"
-with open(out, "wb") as f:
-    f.write(f"P6\n{W} {H}\n255\n".encode())
-    f.write(px)
+with open(out, "w") as f:
+    f.write(f"P3\n{W} {H}\n255\n")
+    for y in range(H):
+        row = px[y * W * 3:(y + 1) * W * 3]
+        f.write(" ".join(str(v) for v in row))
+        f.write("\n")
 
 colors = {bytes(px[i:i + 3]) for i in range(0, len(px), 3)}
 print(f"{out}: {W}x{H}, {len(colors)} warna (maks 224)")
